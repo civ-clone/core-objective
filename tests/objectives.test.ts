@@ -107,9 +107,10 @@ describe('defining', (): void => {
 
   it('should refuse a definition that can’t be copied as plain data, defining none of the list', (): void => {
     const game = new Game(),
-      holdsItself: any = { type: 'cities-owned', count: 1 };
+      at: any = { x: 1, y: 1 },
+      holdsItself = { type: 'city-held', at };
 
-    holdsItself.self = holdsItself;
+    at.self = at;
 
     expect(() =>
       defineObjectives(game, STORY[0], { id: 'round', condition: holdsItself })

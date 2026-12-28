@@ -113,23 +113,49 @@ export const checkCondition = (
       ];
     }
 
+    const { parameters } = type,
+      others =
+        parameters === undefined
+          ? []
+          : Object.keys(nested).filter(
+              (key: string): boolean =>
+                key !== 'type' && !parameters.includes(key)
+            ),
+      mistaken =
+        others.length === 0
+          ? []
+          : [
+              `${nestedWhat} (${type.name}) has ${listed(
+                others
+              )}, which it doesn't take${
+                parameters === undefined || parameters.length === 0
+                  ? ''
+                  : ` (it takes: ${listed([...parameters])})`
+              }`,
+            ];
+
     // What the conditions it holds were found to have wrong: each already says where it is, so is passed on whole.
     const whole = new Set<string>();
 
     try {
-      return (
-        type.check?.(nested as ObjectiveCondition, {
-          nested: (inner: unknown, innerWhat: string): string[] => {
-            const found = check(inner, `${nestedWhat}: ${innerWhat}`);
+      return [
+        ...mistaken,
+        ...(
+          type.check?.(nested as ObjectiveCondition, {
+            nested: (inner: unknown, innerWhat: string): string[] => {
+              const found = check(inner, `${nestedWhat}: ${innerWhat}`);
 
-            found.forEach((problem: string) => whole.add(problem));
+              found.forEach((problem: string) => whole.add(problem));
 
-            return found;
-          },
-        }) ?? []
-      ).map((problem: string): string =>
-        whole.has(problem) ? problem : `${nestedWhat} (${type.name}) ${problem}`
-      );
+              return found;
+            },
+          }) ?? []
+        ).map((problem: string): string =>
+          whole.has(problem)
+            ? problem
+            : `${nestedWhat} (${type.name}) ${problem}`
+        ),
+      ];
     } catch (error) {
       return [
         `${nestedWhat} (${type.name}) couldn't be checked: ${said(

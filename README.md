@@ -180,6 +180,7 @@ import { registerConditionType } from '@civ-clone/core-objective';
 
 registerConditionType(game, {
   name: 'turns-played',
+  parameters: ['count'],
   check: ({ count }) =>
     Number.isInteger(count) ? [] : ['needs `count`, a whole number'],
   evaluate: ({ count }, { game }) => ({
@@ -189,7 +190,8 @@ registerConditionType(game, {
 });
 ```
 
-Register it before the definitions that use it. `evaluate` reads the game and changes nothing. It may be called before
+Register it before the definitions that use it. With `parameters`, a condition with any other key is refused, as the
+built-in types' are. `evaluate` reads the game and changes nothing. It may be called before
 the player has a world, research or a treasury, so read anything missing as nought. One that throws is read as not met,
 and warned of once. `context.evaluate(condition)` reads another condition, for a type made of others, and
 `context.treasury()` is the player's gold.

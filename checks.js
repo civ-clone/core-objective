@@ -76,16 +76,30 @@ const checkCondition = (condition, what, types = conditions_1.default) => {
                     .join(', ')})`,
             ];
         }
+        const { parameters } = type, others = parameters === undefined
+            ? []
+            : Object.keys(nested).filter((key) => key !== 'type' && !parameters.includes(key)), mistaken = others.length === 0
+            ? []
+            : [
+                `${nestedWhat} (${type.name}) has ${listed(others)}, which it doesn't take${parameters === undefined || parameters.length === 0
+                    ? ''
+                    : ` (it takes: ${listed([...parameters])})`}`,
+            ];
         // What the conditions it holds were found to have wrong: each already says where it is, so is passed on whole.
         const whole = new Set();
         try {
-            return ((_b = (_a = type.check) === null || _a === void 0 ? void 0 : _a.call(type, nested, {
-                nested: (inner, innerWhat) => {
-                    const found = check(inner, `${nestedWhat}: ${innerWhat}`);
-                    found.forEach((problem) => whole.add(problem));
-                    return found;
-                },
-            })) !== null && _b !== void 0 ? _b : []).map((problem) => whole.has(problem) ? problem : `${nestedWhat} (${type.name}) ${problem}`);
+            return [
+                ...mistaken,
+                ...((_b = (_a = type.check) === null || _a === void 0 ? void 0 : _a.call(type, nested, {
+                    nested: (inner, innerWhat) => {
+                        const found = check(inner, `${nestedWhat}: ${innerWhat}`);
+                        found.forEach((problem) => whole.add(problem));
+                        return found;
+                    },
+                })) !== null && _b !== void 0 ? _b : []).map((problem) => whole.has(problem)
+                    ? problem
+                    : `${nestedWhat} (${type.name}) ${problem}`),
+            ];
         }
         catch (error) {
             return [

@@ -27,6 +27,11 @@ export type ObjectiveConditionType = {
   /** Lower-case words joined by hyphens: `cities-owned`. */
   name: string;
   /**
+   * The parameters a condition of this type takes, besides its `type`. Given them, a condition with any other is
+   *  refused, so a slip (`cuont`) isn't read as a parameter left out. Without, anything is let through.
+   */
+  parameters?: readonly string[];
+  /**
    * What is wrong with a condition's parameters, in plain language, each as what follows "its condition": "needs
    *  `count`, a whole number above nought". None, or no `check`, for a condition that can be read.
    */

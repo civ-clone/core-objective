@@ -475,7 +475,8 @@ const checkAll = (player: Player, game: Game, book: Book): void => {
 
 /**
  * Sets `player` the objectives `ids` (every one defined in `game`, without), with everything each requires, however
- *  indirectly, and checks them at once. One with nothing to wait for starts `active`, and the rest `locked`. Returns
+ *  indirectly, and checks them: at once, or from inside a rule for one of the player's objectives, as soon as those
+ *  rules are done. One with nothing to wait for starts `active`, and the rest `locked`. Returns
  *  the records it made, those required first.
  *
  * One the player already has is left as it is, so this is safe to call again: on a load, say, where the save's records

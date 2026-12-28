@@ -32,6 +32,11 @@ export type ObjectiveConditionType = {
   /** Lower-case words joined by hyphens: `cities-owned`. */
   name: string;
   /**
+   * The parameters a condition of this type takes, besides its `type`. Given them, a condition with any other is
+   *  refused, so a slip (`cuont`) isn't read as a parameter left out. Without, anything is let through.
+   */
+  parameters?: readonly string[];
+  /**
    * What is wrong with a condition's parameters, in plain language, each as what follows "its condition": "needs
    *  `count`, a whole number above nought". None, or no `check`, for a condition that can be read.
    */
@@ -160,6 +165,7 @@ const progressOfEach = (
 export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
   {
     name: 'cities-owned',
+    parameters: ['count'],
     check: needsCount,
     evaluate: (condition, context) => ({
       current: citiesOf(context).length,
@@ -168,6 +174,7 @@ export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
   },
   {
     name: 'city-held',
+    parameters: ['name', 'at'],
     check: ({ name, at }) =>
       (name === undefined) === (at === undefined)
         ? [
@@ -189,6 +196,7 @@ export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
   },
   {
     name: 'tiles-seen',
+    parameters: ['count'],
     check: needsCount,
     evaluate: (condition, { game, player }) => ({
       current: game.playerWorlds
@@ -203,6 +211,7 @@ export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
   },
   {
     name: 'advance-known',
+    parameters: ['advance'],
     check: ({ advance }) =>
       isText(advance) ? [] : ["needs `advance`, an advance's class name"],
     evaluate: ({ advance }, { game, player }) =>
@@ -218,6 +227,7 @@ export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
   },
   {
     name: 'players-met',
+    parameters: ['count', 'civilization'],
     check: ({ count, civilization }) =>
       (count === undefined) === (civilization === undefined)
         ? [
@@ -242,6 +252,7 @@ export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
   },
   {
     name: 'year-reached',
+    parameters: ['year'],
     check: ({ year }) =>
       Number.isInteger(year) ? [] : ['needs `year`, a whole number'],
     evaluate: ({ year }, { game }) => ({
@@ -251,6 +262,7 @@ export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
   },
   {
     name: 'gold-held',
+    parameters: ['count'],
     check: needsCount,
     evaluate: (condition, context) => ({
       current: context.treasury()?.value() ?? 0,
@@ -259,6 +271,7 @@ export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
   },
   {
     name: 'units-owned',
+    parameters: ['unit', 'count'],
     check: ({ unit, count }) => [
       ...(isText(unit) ? [] : ["needs `unit`, a unit's class name"]),
       ...(count === undefined || isCount(count)
@@ -274,6 +287,7 @@ export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
   },
   {
     name: 'all-of',
+    parameters: ['conditions'],
     check: nestedConditions,
     evaluate: (condition, context) => {
       const each = progressOfEach(condition, context);
@@ -283,6 +297,7 @@ export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
   },
   {
     name: 'any-of',
+    parameters: ['conditions'],
     check: nestedConditions,
     evaluate: (condition, context) =>
       met(progressOfEach(condition, context).some(isMet)),

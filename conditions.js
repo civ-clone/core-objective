@@ -72,6 +72,7 @@ const progressOfEach = (condition, context) => (Array.isArray(condition.conditio
 exports.CONDITION_TYPES = [
     {
         name: 'cities-owned',
+        parameters: ['count'],
         check: needsCount,
         evaluate: (condition, context) => ({
             current: citiesOf(context).length,
@@ -80,6 +81,7 @@ exports.CONDITION_TYPES = [
     },
     {
         name: 'city-held',
+        parameters: ['name', 'at'],
         check: ({ name, at }) => (name === undefined) === (at === undefined)
             ? [
                 "needs one of `name`, the city's name, and `at`, its tile's `x` and `y`",
@@ -95,6 +97,7 @@ exports.CONDITION_TYPES = [
     },
     {
         name: 'tiles-seen',
+        parameters: ['count'],
         check: needsCount,
         evaluate: (condition, { game, player }) => ({
             current: game.playerWorlds
@@ -105,6 +108,7 @@ exports.CONDITION_TYPES = [
     },
     {
         name: 'advance-known',
+        parameters: ['advance'],
         check: ({ advance }) => isText(advance) ? [] : ["needs `advance`, an advance's class name"],
         evaluate: ({ advance }, { game, player }) => met(game.playerResearch
             .getBy('player', player)
@@ -114,6 +118,7 @@ exports.CONDITION_TYPES = [
     },
     {
         name: 'players-met',
+        parameters: ['count', 'civilization'],
         check: ({ count, civilization }) => (count === undefined) === (civilization === undefined)
             ? [
                 "needs one of `count`, a whole number above nought, and `civilization`, a civilization's class name",
@@ -132,6 +137,7 @@ exports.CONDITION_TYPES = [
     },
     {
         name: 'year-reached',
+        parameters: ['year'],
         check: ({ year }) => Number.isInteger(year) ? [] : ['needs `year`, a whole number'],
         evaluate: ({ year }, { game }) => ({
             current: game.year.value(game.turn.value()),
@@ -140,6 +146,7 @@ exports.CONDITION_TYPES = [
     },
     {
         name: 'gold-held',
+        parameters: ['count'],
         check: needsCount,
         evaluate: (condition, context) => {
             var _a, _b;
@@ -151,6 +158,7 @@ exports.CONDITION_TYPES = [
     },
     {
         name: 'units-owned',
+        parameters: ['unit', 'count'],
         check: ({ unit, count }) => [
             ...(isText(unit) ? [] : ["needs `unit`, a unit's class name"]),
             ...(count === undefined || isCount(count)
@@ -166,6 +174,7 @@ exports.CONDITION_TYPES = [
     },
     {
         name: 'all-of',
+        parameters: ['conditions'],
         check: nestedConditions,
         evaluate: (condition, context) => {
             const each = progressOfEach(condition, context);
@@ -174,6 +183,7 @@ exports.CONDITION_TYPES = [
     },
     {
         name: 'any-of',
+        parameters: ['conditions'],
         check: nestedConditions,
         evaluate: (condition, context) => met(progressOfEach(condition, context).some(isMet)),
     },

@@ -171,6 +171,31 @@ describe('checkDefinitions', (): void => {
     ]);
   });
 
+  it('should say which parameter a condition doesn’t take, so a slip isn’t read as one left out', (): void => {
+    expect(
+      problemsWith({
+        id: 'a',
+        condition: { type: 'units-owned', unit: 'Junk', cuont: 3 },
+      })
+    ).eql([
+      "the objective 'a': its condition (units-owned) has `cuont`, which it doesn't take (it takes: `unit`, `count`)",
+    ]);
+    expect(
+      problemsWith({
+        id: 'a',
+        condition: { type: 'city-held', name: 'Ye', att: { x: 1, y: 1 } },
+      })
+    ).eql([
+      "the objective 'a': its condition (city-held) has `att`, which it doesn't take (it takes: `name`, `at`)",
+    ]);
+    // A type that doesn't say what it takes is let through.
+    expect(
+      checkCondition({ type: 'open', anything: 1 }, 'its condition', [
+        { name: 'open', evaluate: () => ({ current: 0, target: 1 }) },
+      ])
+    ).eql([]);
+  });
+
   it('should say where in a condition made of others the problem is', (): void => {
     expect(
       problemsWith({
