@@ -237,23 +237,15 @@ export const defineObjectives = (
 ): void => {
   const book = bookOf(game),
     types = [...book.conditionTypes.values()],
-    offered = new Set(
-      Array.isArray(definitions)
-        ? definitions.map((definition: ObjectiveDefinition) => definition?.id)
-        : []
-    ),
-    // One it only started with gives way to one defined here.
-    known = [...book.definitions.keys()].filter(
-      (id: string): boolean => !(book.inherited.has(id) && offered.has(id))
-    );
+    // Those the game has as they are, which are passed over.
+    same = new Set<string>();
 
   if (Array.isArray(definitions)) {
     definitions = definitions.filter((definition: ObjectiveDefinition) => {
       const existing = book.definitions.get(definition?.id);
 
       if (existing !== undefined && sameData(existing, definition)) {
-        // Its own from here on.
-        book.inherited.delete(definition.id);
+        same.add(definition.id);
 
         return false;
       }
@@ -261,6 +253,16 @@ export const defineObjectives = (
       return true;
     });
   }
+
+  // One the game only started with gives way to a different one defined here: the rest it has are taken.
+  const replaced = new Set<string>(
+      (Array.isArray(definitions) ? definitions : [])
+        .map((definition: ObjectiveDefinition): string => definition?.id)
+        .filter((id: string): boolean => book.inherited.has(id))
+    ),
+    known = [...book.definitions.keys()].filter(
+      (id: string): boolean => !replaced.has(id)
+    );
 
   assertDefinitions(definitions, types, known);
 
@@ -282,10 +284,37 @@ export const defineObjectives = (
 
   assertDefinitions(copies, types, known);
 
+  // Where one took another's place, what the game has may require it: everything together, as it would be, so that
+  //  no circle is made through the one replaced.
+  if (replaced.size > 0) {
+    const byId = new Map(
+      copies.map((copy: ObjectiveDefinition): [string, ObjectiveDefinition] => [
+        copy.id,
+        copy,
+      ])
+    );
+
+    assertDefinitions(
+      [
+        ...[...book.definitions.values()].map(
+          (existing: ObjectiveDefinition): ObjectiveDefinition =>
+            byId.get(existing.id) ?? existing
+        ),
+        ...copies.filter(
+          ({ id }: ObjectiveDefinition): boolean => !book.definitions.has(id)
+        ),
+      ],
+      types
+    );
+  }
+
+  // Nothing is changed before here: a call that throws leaves the game as it was.
   copies.forEach((definition: ObjectiveDefinition): void => {
     book.definitions.set(definition.id, definition);
     book.inherited.delete(definition.id);
   });
+  // Offered here as they are, they are the game's own from here on.
+  same.forEach((id: string): boolean => book.inherited.delete(id));
 };
 
 /** The treasury `player`'s gold is in, or `null`: see `ObjectiveOptions.gold`. */

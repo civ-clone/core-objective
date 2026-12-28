@@ -761,7 +761,10 @@ describe('saving', (): void => {
               type: 'city-held',
               city: cityIdAt(game, { x: 1, y: 1 })!,
             },
+            // On one that is the same in both games, and so passed over when defined again.
+            requires: ['start'],
           },
+          { id: 'start', condition: { type: 'year-reached', year: 1 } },
           { id: 'two-cities', condition: { type: 'cities-owned', count: 2 } }
         ),
       // A game saved earlier, where Ye has one id...
@@ -795,11 +798,34 @@ describe('saving', (): void => {
     );
 
     hydrate(file, loaded);
+
+    // A call that is refused changes nothing: not what is defined, nor what may still be defined again.
+    const before = objectiveDefinitions(loaded);
+
+    expect(() =>
+      defineObjectives(
+        loaded,
+        objectiveDefinitions(loaded)[0],
+        { id: 'two-cities', condition: { type: 'cities-owned', count: 2 } },
+        { id: 'bad', condition: { type: 'no-such' } }
+      )
+    ).throw(/'bad'/);
+    // And one that would send what the game has round in a circle is refused: `hold-ye` requires `start`.
+    expect(() =>
+      defineObjectives(loaded, {
+        id: 'start',
+        condition: { type: 'year-reached', year: 2 },
+        requires: ['hold-ye'],
+      })
+    ).throw(/circle/);
+    expect(objectiveDefinitions(loaded)).eql(before);
+
     // The plugin again, once the save is in: the same objective, of the save's own Ye.
     story(loaded);
 
     expect(objectiveDefinitions(loaded).map(({ condition }) => condition)).eql([
       { type: 'city-held', city: savedYe.id() },
+      { type: 'year-reached', year: 1 },
       { type: 'cities-owned', count: 2 },
     ]);
     // The running game's is as it was.
@@ -814,7 +840,11 @@ describe('saving', (): void => {
     loaded.turn.increment();
     loaded.rules.process(TurnStart, loadedWei);
 
-    expect(statusesOf(loadedWei, loaded)).eql(['complete', 'active']);
+    expect(statusesOf(loadedWei, loaded)).eql([
+      'complete',
+      'complete',
+      'active',
+    ]);
 
     // Defined there now, it is the game's own: another under its id is refused, as anywhere.
     expect(() =>
