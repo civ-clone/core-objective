@@ -1,0 +1,142 @@
+import { ObjectiveProgress, ObjectiveStatus } from './ObjectiveDefinition';
+import { DataObject } from '@civ-clone/core-data-object/DataObject';
+import { EntityRegistry } from '@civ-clone/core-registry/EntityRegistry';
+import Player from '@civ-clone/core-player/Player';
+import { defineExtension } from '@civ-clone/core-game/Extension';
+
+/**
+ * How one player stands with one objective: all a save holds of it. The objective is named by its definition's id
+ *  (`objective()`: `id()` is the record's own, as every entity's is), never held, so a plugin can change what it asks
+ *  for between versions and a save made before still loads.
+ *
+ * It only records. `assignObjectives` makes one and `evaluateObjectives` moves it on.
+ */
+export class PlayerObjective extends DataObject {
+  private _completedTurn: number | null = null;
+  private _current: number = 0;
+  private _failedTurn: number | null = null;
+  private _objective: string;
+  private _player: Player;
+  private _status: ObjectiveStatus = 'locked';
+  private _target: number = 0;
+
+  constructor(player: Player, objective: string) {
+    super();
+
+    this._player = player;
+    this._objective = objective;
+
+    this.addKey(
+      'completedTurn',
+      'failedTurn',
+      'objective',
+      'player',
+      'progress',
+      'status'
+    );
+  }
+
+  /** Becomes `active`, from `locked`: what it requires is complete. */
+  activate(): void {
+    if (this._status === 'locked') {
+      this._status = 'active';
+    }
+  }
+
+  /** Becomes `complete`, in `turn`, from `active`. Returns whether it did: `false` for one already over. */
+  complete(turn: number): boolean {
+    if (this._status !== 'active') {
+      return false;
+    }
+
+    this._status = 'complete';
+    this._completedTurn = turn;
+
+    return true;
+  }
+
+  /** The turn it was completed in, or `null`. */
+  completedTurn(): number | null {
+    return this._completedTurn ?? null;
+  }
+
+  /** Becomes `failed`, in `turn`, from `active`. Returns whether it did: `false` for one already over. */
+  fail(turn: number): boolean {
+    if (this._status !== 'active') {
+      return false;
+    }
+
+    this._status = 'failed';
+    this._failedTurn = turn;
+
+    return true;
+  }
+
+  /** The turn it failed in, or `null`. */
+  failedTurn(): number | null {
+    return this._failedTurn ?? null;
+  }
+
+  /** The id of the definition it is the player's record of. */
+  objective(): string {
+    return this._objective;
+  }
+
+  player(): Player {
+    return this._player;
+  }
+
+  /** How far along it was when last checked: nought of nought before its first check. */
+  progress(): ObjectiveProgress {
+    return { current: this._current ?? 0, target: this._target ?? 0 };
+  }
+
+  /** Notes how far along it is, as it is checked. */
+  setProgress({ current, target }: ObjectiveProgress): void {
+    this._current = current;
+    this._target = target;
+  }
+
+  status(): ObjectiveStatus {
+    return this._status ?? 'locked';
+  }
+}
+
+export class PlayerObjectiveRegistry extends EntityRegistry<PlayerObjective> {
+  private _byPlayer = this.index(
+    (playerObjective: PlayerObjective): Player => playerObjective.player()
+  );
+
+  constructor() {
+    super(PlayerObjective);
+  }
+
+  /** The player's records, in the order they were assigned. */
+  getByPlayer(player: Player): PlayerObjective[] {
+    return this._byPlayer.get(player);
+  }
+
+  /** The player's record of the objective `objective`, or `null`. */
+  getByPlayerAndObjective(
+    player: Player,
+    objective: string
+  ): PlayerObjective | null {
+    return (
+      this.getByPlayer(player).find(
+        (playerObjective: PlayerObjective): boolean =>
+          playerObjective.objective() === objective
+      ) ?? null
+    );
+  }
+}
+
+/** Every player's records, one game's own, saved with the game. */
+export const playerObjectives = defineExtension(
+  'core-objective:player-objectives',
+  {
+    create: () => new PlayerObjectiveRegistry(),
+    disposition: 'state',
+  }
+);
+
+export default PlayerObjective;

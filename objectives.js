@@ -1,0 +1,318 @@
+"use strict";
+Object.defineProperty(exports, "__esModule", { value: true });
+exports.registerObjectives = exports.getAdditionalData = exports.playerObjectivesOf = exports.assignObjectives = exports.evaluateObjectives = exports.evaluateCondition = exports.goldTreasuryOf = exports.defineObjectives = exports.objectiveDefinition = exports.objectiveDefinitions = exports.registerConditionType = exports.conditionTypes = exports.objectiveRuleIds = void 0;
+const checks_1 = require("./checks");
+const conditions_1 = require("./conditions");
+const PlayerObjective_1 = require("./PlayerObjective");
+const AdditionalData_1 = require("@civ-clone/core-data-object/AdditionalData");
+const Criterion_1 = require("@civ-clone/core-rule/Criterion");
+const Effect_1 = require("@civ-clone/core-rule/Effect");
+const Low_1 = require("@civ-clone/core-rule/Priorities/Low");
+const ObjectiveCompleted_1 = require("./Rules/ObjectiveCompleted");
+const ObjectiveFailed_1 = require("./Rules/ObjectiveFailed");
+const Player_1 = require("@civ-clone/core-player/Player");
+const TurnStart_1 = require("@civ-clone/core-player/Rules/TurnStart");
+const endGame_1 = require("@civ-clone/core-turn-based-game/lib/endGame");
+const books = new WeakMap();
+// By game, and never shared: a second game in the same process starts with the built-in condition types and nothing
+//  else.
+const bookOf = (game) => {
+    let book = books.get(game);
+    if (book === undefined) {
+        book = {
+            conditionTypes: new Map(conditions_1.default.map((type) => [
+                type.name,
+                type,
+            ])),
+            definitions: new Map(),
+            gold: null,
+            registered: false,
+            warned: new Set(),
+        };
+        books.set(game, book);
+    }
+    return book;
+};
+// Each thing once a game: a check runs every turn.
+const warnOnce = (game, key, message) => {
+    const { warned } = bookOf(game);
+    if (warned.has(key)) {
+        return;
+    }
+    warned.add(key);
+    console.warn(`core-objective: ${message}`);
+};
+/** The id of the rule `registerObjectives` makes, so that anything can switch it off or replace it. */
+const objectiveRuleIds = (prefix = 'core-objective') => ({
+    turnStart: `${prefix}:player/turn-start/objectives`,
+});
+exports.objectiveRuleIds = objectiveRuleIds;
+/** The condition types `game` has: the built-in ones, and any registered since. */
+const conditionTypes = (game) => [
+    ...bookOf(game).conditionTypes.values(),
+];
+exports.conditionTypes = conditionTypes;
+/**
+ * Adds a kind of condition to `game`, for definitions to name as their `type`. A name is taken once: a second type of
+ *  a name is refused, the built-in names included.
+ */
+const registerConditionType = (game, ...types) => {
+    const book = bookOf(game);
+    types.forEach((type) => {
+        if (typeof (type === null || type === void 0 ? void 0 : type.name) !== 'string' ||
+            !checks_1.CONDITION_TYPE_NAME.test(type.name) ||
+            typeof type.evaluate !== 'function') {
+            throw new TypeError('A condition type has a `name` of lower-case words and digits joined by hyphens, and an `evaluate` function.');
+        }
+        if (book.conditionTypes.has(type.name)) {
+            throw new TypeError(`The condition type '${type.name}' is already registered in this game.`);
+        }
+        book.conditionTypes.set(type.name, type);
+    });
+};
+exports.registerConditionType = registerConditionType;
+/** The objectives defined in `game`, in the order they were defined. */
+const objectiveDefinitions = (game) => [
+    ...bookOf(game).definitions.values(),
+];
+exports.objectiveDefinitions = objectiveDefinitions;
+/** The objective defined in `game` as `id`, or `null`. */
+const objectiveDefinition = (game, id) => { var _a; return (_a = bookOf(game).definitions.get(id)) !== null && _a !== void 0 ? _a : null; };
+exports.objectiveDefinition = objectiveDefinition;
+/**
+ * Defines objectives in `game`, as a plugin loads: on a new game and on a load alike, as nothing of a definition is
+ *  saved. They are checked first (`checkDefinitions`, against the game's condition types and the objectives it already
+ *  has), and an `ObjectiveError` with every problem is thrown if any is found, with none of them defined. So register
+ *  a condition type of your own before the definitions that use it.
+ */
+const defineObjectives = (game, ...definitions) => {
+    const book = bookOf(game);
+    (0, checks_1.assertDefinitions)(definitions, book.conditionTypes.values(), book.definitions.keys());
+    definitions.forEach((definition) => {
+        book.definitions.set(definition.id, definition);
+    });
+};
+exports.defineObjectives = defineObjectives;
+/** The treasury `player`'s gold is in, or `null`: see `ObjectiveOptions.gold`. */
+const goldTreasuryOf = (player, game) => {
+    var _a, _b;
+    const { gold } = bookOf(game), treasuries = game.playerTreasuries.getByPlayer(player);
+    if (gold !== null) {
+        return ((_a = treasuries.find((treasury) => treasury.yield() === gold)) !== null && _a !== void 0 ? _a : null);
+    }
+    if (treasuries.length > 1) {
+        warnOnce(game, 'treasuries', 'a player has more than one treasury, so say which holds gold (`registerObjectives(game, { gold })`): until then nobody has any gold that an objective can see or add to.');
+        return null;
+    }
+    return (_b = treasuries[0]) !== null && _b !== void 0 ? _b : null;
+};
+exports.goldTreasuryOf = goldTreasuryOf;
+const NOT_MET = { current: 0, target: 1 };
+/**
+ * How far along `condition` is for `player`, read from `game` as it stands. Never throws: a condition of a type the
+ *  game doesn't have, or one whose type throws or answers with something that isn't a number, is not met, and is
+ *  warned of once.
+ */
+const evaluateCondition = (condition, player, game) => {
+    var _a;
+    const type = bookOf(game).conditionTypes.get(condition === null || condition === void 0 ? void 0 : condition.type);
+    if (type === undefined) {
+        warnOnce(game, `type:${String(condition === null || condition === void 0 ? void 0 : condition.type)}`, `no condition type '${String(condition === null || condition === void 0 ? void 0 : condition.type)}' is registered in this game, so a condition of that type is never met.`);
+        return { ...NOT_MET };
+    }
+    const context = {
+        game,
+        player,
+        evaluate: (nested) => (0, exports.evaluateCondition)(nested, player, game),
+        treasury: () => (0, exports.goldTreasuryOf)(player, game),
+    };
+    try {
+        const { current, target } = type.evaluate(condition, context);
+        if (!Number.isFinite(current) || !Number.isFinite(target)) {
+            throw new TypeError(`it answered ${String(current)} of ${String(target)}`);
+        }
+        return { current, target };
+    }
+    catch (error) {
+        warnOnce(game, `evaluate:${type.name}`, `a condition of the type '${type.name}' couldn't be read, so it is not met: ${String((_a = error === null || error === void 0 ? void 0 : error.message) !== null && _a !== void 0 ? _a : error)}`);
+        return { ...NOT_MET };
+    }
+};
+exports.evaluateCondition = evaluateCondition;
+const isMet = ({ current, target }) => current >= target;
+const giveReward = ({ gold }, playerObjective, game) => {
+    if (gold === undefined) {
+        return;
+    }
+    const treasury = (0, exports.goldTreasuryOf)(playerObjective.player(), game);
+    if (treasury === null) {
+        warnOnce(game, `reward:${playerObjective.id()}`, `the ${gold} gold for completing '${playerObjective.objective()}' couldn't be given: its player has no treasury for it.`);
+        return;
+    }
+    treasury.add(gold);
+};
+/**
+ * Checks `player`'s objectives against `game` as it stands. The start of each of their turns does this, and so does
+ *  assigning one; call it yourself where waiting for the next turn would be too late.
+ *
+ * Each `locked` one whose requirements are all complete becomes `active`. Each `active` one is read: its progress is
+ *  noted, and if its condition is met it is completed, or else if its `failsWhen` is met it is failed. Completing one,
+ *  in this order and once ever: its record says `complete`, with the turn; its reward is given; the
+ *  `ObjectiveCompleted` rules are processed; the game is ended if it `endsGame`. Then the pass goes round again, so
+ *  what that unlocked is active, and checked, at once.
+ *
+ * A record whose objective nothing loaded here defines is left exactly as it is, and warned of once.
+ */
+const evaluateObjectives = (player, game) => {
+    const book = bookOf(game), registry = game.extension(PlayerObjective_1.playerObjectives);
+    let changed;
+    do {
+        changed = false;
+        registry
+            .getByPlayer(player)
+            .forEach((playerObjective) => {
+            var _a;
+            const status = playerObjective.status();
+            if (status === 'complete' || status === 'failed') {
+                return;
+            }
+            const definition = book.definitions.get(playerObjective.objective());
+            if (definition === undefined) {
+                warnOnce(game, `unknown:${playerObjective.objective()}`, `the objective '${playerObjective.objective()}' is a player's, and nothing loaded here defines it: it is kept as it is, and not checked.`);
+                return;
+            }
+            if (status === 'locked') {
+                if (!((_a = definition.requires) !== null && _a !== void 0 ? _a : []).every((required) => {
+                    var _a;
+                    return ((_a = registry
+                        .getByPlayerAndObjective(player, required)) === null || _a === void 0 ? void 0 : _a.status()) === 'complete';
+                })) {
+                    return;
+                }
+                playerObjective.activate();
+                changed = true;
+            }
+            const progress = (0, exports.evaluateCondition)(definition.condition, player, game);
+            playerObjective.setProgress(progress);
+            if (isMet(progress)) {
+                // The record first: whatever the reward or a rule does next, a save made from here on has it as complete.
+                if (!playerObjective.complete(game.turn.value())) {
+                    return;
+                }
+                changed = true;
+                if (definition.reward !== undefined) {
+                    giveReward(definition.reward, playerObjective, game);
+                }
+                game.rules.process(ObjectiveCompleted_1.default, playerObjective, definition);
+                if (definition.endsGame !== undefined) {
+                    (0, endGame_1.default)(definition.endsGame.reason, definition.endsGame.winner === false ? null : player, game.gameResult, game.rules, game.turn);
+                }
+                return;
+            }
+            if (definition.failsWhen !== undefined &&
+                isMet((0, exports.evaluateCondition)(definition.failsWhen, player, game)) &&
+                playerObjective.fail(game.turn.value())) {
+                changed = true;
+                game.rules.process(ObjectiveFailed_1.default, playerObjective, definition);
+            }
+        });
+    } while (changed);
+};
+exports.evaluateObjectives = evaluateObjectives;
+/**
+ * Sets `player` the objectives `ids` (every one defined in `game`, without), with everything each requires, however
+ *  indirectly, and checks them at once. One with nothing to wait for starts `active`, and the rest `locked`. Returns
+ *  the records it made, those required first.
+ *
+ * One the player already has is left as it is, so this is safe to call again: on a load, say, where the save's records
+ *  are already in the game. An id nothing defines is refused, with an `ObjectiveError`, before anything is assigned.
+ *  A computer player can be given objectives, and they are checked as anyone's are, but it does nothing about them.
+ */
+const assignObjectives = (player, game, ids) => {
+    const book = bookOf(game), registry = game.extension(PlayerObjective_1.playerObjectives), asked = ids !== null && ids !== void 0 ? ids : [...book.definitions.keys()], unknown = asked.filter((id) => !book.definitions.has(id));
+    if (unknown.length > 0) {
+        throw new checks_1.ObjectiveError(unknown.map((id) => `'${String(id)}' can't be assigned: it is no objective defined in this game`));
+    }
+    const made = [], visited = new Set(), assign = (id) => {
+        var _a, _b;
+        if (visited.has(id)) {
+            return;
+        }
+        visited.add(id);
+        // Defined ones only require defined ones, in no circle: `defineObjectives` saw to it.
+        ((_b = (_a = book.definitions.get(id)) === null || _a === void 0 ? void 0 : _a.requires) !== null && _b !== void 0 ? _b : []).forEach(assign);
+        if (registry.getByPlayerAndObjective(player, id) !== null) {
+            return;
+        }
+        const playerObjective = new PlayerObjective_1.default(player, id);
+        registry.register(playerObjective);
+        made.push(playerObjective);
+    };
+    asked.forEach(assign);
+    (0, exports.evaluateObjectives)(player, game);
+    return made;
+};
+exports.assignObjectives = assignObjectives;
+/**
+ * `player`'s objectives as their client is sent them, in the order they were assigned. Read from the records and the
+ *  definitions, and never from the game, so it is quick however often it is asked: the progress is the last check's.
+ *  A record whose objective nothing loaded here defines is left out, as there is nothing to say of it.
+ */
+const playerObjectivesOf = (player, game) => {
+    const { definitions } = bookOf(game);
+    return game
+        .extension(PlayerObjective_1.playerObjectives)
+        .getByPlayer(player)
+        .flatMap((playerObjective) => {
+        var _a, _b, _c;
+        const definition = definitions.get(playerObjective.objective());
+        if (definition === undefined) {
+            return [];
+        }
+        return [
+            {
+                id: definition.id,
+                status: playerObjective.status(),
+                progress: playerObjective.progress(),
+                requires: [...((_a = definition.requires) !== null && _a !== void 0 ? _a : [])],
+                reward: definition.reward === undefined ? null : { ...definition.reward },
+                endsGame: (_c = (_b = definition.endsGame) === null || _b === void 0 ? void 0 : _b.reason) !== null && _c !== void 0 ? _c : null,
+                completedTurn: playerObjective.completedTurn(),
+                failedTurn: playerObjective.failedTurn(),
+            },
+        ];
+    });
+};
+exports.playerObjectivesOf = playerObjectivesOf;
+/**
+ * Each player's objectives as `objectives`, a key of that player's own data: `playerObjectivesOf`. A player's data
+ *  holds their own and nobody else's. Who is sent a player's data in full is the host's to say.
+ */
+const getAdditionalData = (game) => [
+    new AdditionalData_1.default(Player_1.default, 'objectives', (player) => (0, exports.playerObjectivesOf)(player, game)),
+];
+exports.getAdditionalData = getAdditionalData;
+/**
+ * Objectives in `game`, once: a second call does nothing, so each plugin that has objectives can call it, and the
+ *  first one's options stand. It registers:
+ *  - the record's class, so a save can name it (`game.classes`);
+ *  - each player's `objectives` among their own data (`game.additionalData`, as `getAdditionalData`);
+ *  - the rule that checks a player's objectives at the start of each of their turns (`objectiveRuleIds`).
+ *
+ * All of it is the game's own: importing this package registers nothing, and one game's objectives, condition types
+ *  and records are no other's.
+ */
+const registerObjectives = (game, { gold, prefix, turnStart = new Low_1.default() } = {}) => {
+    const book = bookOf(game);
+    if (book.registered) {
+        return;
+    }
+    book.registered = true;
+    book.gold = gold !== null && gold !== void 0 ? gold : null;
+    game.classes.register(PlayerObjective_1.default);
+    game.additionalData.register(...(0, exports.getAdditionalData)(game));
+    game.rules.register(new TurnStart_1.default((0, exports.objectiveRuleIds)(prefix).turnStart, turnStart, new Criterion_1.default((player) => game.extension(PlayerObjective_1.playerObjectives).getByPlayer(player).length > 0), new Effect_1.default((player) => (0, exports.evaluateObjectives)(player, game))));
+};
+exports.registerObjectives = registerObjectives;
+exports.default = exports.registerObjectives;
+//# sourceMappingURL=objectives.js.map

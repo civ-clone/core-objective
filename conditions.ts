@@ -1,0 +1,292 @@
+import { ObjectiveCondition, ObjectiveProgress } from './ObjectiveDefinition';
+import City from '@civ-clone/core-city/City';
+import Game from '@civ-clone/core-game/Game';
+import Player from '@civ-clone/core-player/Player';
+import PlayerTreasury from '@civ-clone/core-treasury/PlayerTreasury';
+import { typeNameOf } from '@civ-clone/core-data-object/DataObject';
+
+/** What a condition type is given to read a condition for one player. */
+export type ConditionContext = {
+  game: Game;
+  player: Player;
+  /** How far along another condition is for the same player, for a type made of other conditions (`all-of`). */
+  evaluate(condition: ObjectiveCondition): ObjectiveProgress;
+  /** The treasury the player's gold is in (`registerObjectives`' `gold`), or `null` when they have none. */
+  treasury(): PlayerTreasury | null;
+};
+
+/** What a condition type is given to check a condition's parameters. */
+export type ConditionCheck = {
+  /**
+   * The problems with another condition held by this one, said of `what` ("condition 2 of its `conditions`"): return
+   *  them as they are, with the type's own.
+   */
+  nested(condition: unknown, what: string): string[];
+};
+
+/**
+ * A kind of condition, by the name a definition gives as its `type`. Any package can add one to a game with
+ *  `registerConditionType`.
+ */
+export type ObjectiveConditionType = {
+  /** Lower-case words joined by hyphens: `cities-owned`. */
+  name: string;
+  /**
+   * What is wrong with a condition's parameters, in plain language, each as what follows "its condition": "needs
+   *  `count`, a whole number above nought". None, or no `check`, for a condition that can be read.
+   */
+  check?(condition: ObjectiveCondition, check: ConditionCheck): string[];
+  /**
+   * How far along the condition is for `context.player`, read from the game as it stands. It is called at the start
+   *  of each of the player's turns while the objective is active, and as it is assigned, which may be before the
+   *  player has a world, research or a treasury: read anything missing as nought. One that throws is read as not
+   *  met, with a warning.
+   */
+  evaluate(
+    condition: ObjectiveCondition,
+    context: ConditionContext
+  ): ObjectiveProgress;
+};
+
+type Named = { name: string; type?: string };
+
+/**
+ * Whether `value`'s class, or one it extends, is called `name`: by the name a save has for it (`GoldYield`) or the
+ *  class's own (`Gold`).
+ */
+export const isA = (value: unknown, name: string): boolean => {
+  let Class: unknown =
+    typeof value === 'function'
+      ? value
+      : (value as { constructor?: unknown } | null | undefined)?.constructor;
+
+  while (typeof Class === 'function' && Class !== Function.prototype) {
+    if (Class.name === name || typeNameOf(Class as Named) === name) {
+      return true;
+    }
+
+    Class = Object.getPrototypeOf(Class);
+  }
+
+  return false;
+};
+
+// As core-civilization's `CityNameRegistry` compares names: two that differ only in case are one name to a player.
+const collator = new Intl.Collator('en', { sensitivity: 'accent' });
+
+const sameName = (a: string, b: string): boolean =>
+  collator.compare(a.trim(), b.trim()) === 0;
+
+const isObject = (value: unknown): value is Record<string, unknown> =>
+  typeof value === 'object' && value !== null && !Array.isArray(value);
+
+const isCount = (value: unknown): value is number =>
+  Number.isInteger(value) && (value as number) > 0;
+
+const isText = (value: unknown): value is string =>
+  typeof value === 'string' && value.trim() !== '';
+
+const isPosition = (value: unknown): value is { x: number; y: number } =>
+  isObject(value) && Number.isInteger(value.x) && Number.isInteger(value.y);
+
+const needsCount = (condition: ObjectiveCondition): string[] =>
+  isCount(condition.count)
+    ? []
+    : ['needs `count`, a whole number above nought'];
+
+const met = (is: boolean): ObjectiveProgress => ({
+  current: is ? 1 : 0,
+  target: 1,
+});
+
+const isMet = ({ current, target }: ObjectiveProgress): boolean =>
+  current >= target;
+
+const citiesOf = ({ game, player }: ConditionContext): City[] =>
+  game.cities
+    .getByPlayer(player)
+    .filter((city: City): boolean => !city.destroyed());
+
+// Everyone the player has had anything to do with: each interaction (a contact, a treaty, a talk) is between players
+//  who have met.
+const metBy = ({ game, player }: ConditionContext): Player[] => [
+  ...new Set(
+    game.interactions
+      .getByPlayer(player)
+      .flatMap((interaction): Player[] => interaction.players())
+      .filter((other: Player): boolean => other !== player)
+  ),
+];
+
+const nestedConditions = (
+  condition: ObjectiveCondition,
+  check: ConditionCheck
+): string[] => {
+  const { conditions } = condition;
+
+  if (!Array.isArray(conditions) || conditions.length === 0) {
+    return ['needs `conditions`, a list of one or more conditions'];
+  }
+
+  return Array.from(conditions).flatMap((nested: unknown, index: number) =>
+    check.nested(nested, `condition ${index + 1} of its \`conditions\``)
+  );
+};
+
+const progressOfEach = (
+  condition: ObjectiveCondition,
+  context: ConditionContext
+): ObjectiveProgress[] =>
+  (Array.isArray(condition.conditions) ? condition.conditions : []).map(
+    (nested: ObjectiveCondition): ObjectiveProgress => context.evaluate(nested)
+  );
+
+/**
+ * The condition types every game has.
+ *
+ * | `type` | Parameters | Met when the player… |
+ * | - | - | - |
+ * | `cities-owned` | `count` | has that many cities |
+ * | `city-held` | `name`, or `at: { x, y }` | has the city of that name, or the city on that tile |
+ * | `tiles-seen` | `count` | has seen that many tiles |
+ * | `advance-known` | `advance` (a class name) | has discovered it |
+ * | `players-met` | `count`, or `civilization` (a class name) | has met that many other players, or that one |
+ * | `year-reached` | `year` | is in that year or a later one |
+ * | `gold-held` | `count` | has that much gold |
+ * | `units-owned` | `unit` (a class name), `count` (1 without) | has that many units of that class, or of one that extends it |
+ * | `all-of` | `conditions` | meets every one of them |
+ * | `any-of` | `conditions` | meets one of them |
+ */
+export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
+  {
+    name: 'cities-owned',
+    check: needsCount,
+    evaluate: (condition, context) => ({
+      current: citiesOf(context).length,
+      target: condition.count as number,
+    }),
+  },
+  {
+    name: 'city-held',
+    check: ({ name, at }) =>
+      (name === undefined) === (at === undefined)
+        ? [
+            "needs one of `name`, the city's name, and `at`, its tile's `x` and `y`",
+          ]
+        : name !== undefined && !isText(name)
+        ? ["needs `name` to be the city's name"]
+        : at !== undefined && !isPosition(at)
+        ? ['needs `at` to be a tile: `x` and `y`, each a whole number']
+        : [],
+    evaluate: ({ name, at }, context) =>
+      met(
+        citiesOf(context).some((city: City): boolean =>
+          isPosition(at)
+            ? city.tile().x() === at.x && city.tile().y() === at.y
+            : sameName(city.name(), String(name))
+        )
+      ),
+  },
+  {
+    name: 'tiles-seen',
+    check: needsCount,
+    evaluate: (condition, { game, player }) => ({
+      current: game.playerWorlds
+        .getBy('player', player)
+        .reduce(
+          (total: number, playerWorld): number =>
+            total + playerWorld.entries().length,
+          0
+        ),
+      target: condition.count as number,
+    }),
+  },
+  {
+    name: 'advance-known',
+    check: ({ advance }) =>
+      isText(advance) ? [] : ["needs `advance`, an advance's class name"],
+    evaluate: ({ advance }, { game, player }) =>
+      met(
+        game.playerResearch
+          .getBy('player', player)
+          .some((playerResearch): boolean =>
+            playerResearch
+              .complete()
+              .some((known): boolean => isA(known, String(advance)))
+          )
+      ),
+  },
+  {
+    name: 'players-met',
+    check: ({ count, civilization }) =>
+      (count === undefined) === (civilization === undefined)
+        ? [
+            "needs one of `count`, a whole number above nought, and `civilization`, a civilization's class name",
+          ]
+        : count !== undefined && !isCount(count)
+        ? ['needs `count` to be a whole number above nought']
+        : civilization !== undefined && !isText(civilization)
+        ? ["needs `civilization` to be a civilization's class name"]
+        : [],
+    evaluate: ({ count, civilization }, context) => {
+      const others = metBy(context);
+
+      return civilization === undefined
+        ? { current: others.length, target: count as number }
+        : met(
+            others.some((other: Player): boolean =>
+              isA(other.civilization(), String(civilization))
+            )
+          );
+    },
+  },
+  {
+    name: 'year-reached',
+    check: ({ year }) =>
+      Number.isInteger(year) ? [] : ['needs `year`, a whole number'],
+    evaluate: ({ year }, { game }) => ({
+      current: game.year.value(game.turn.value()),
+      target: year as number,
+    }),
+  },
+  {
+    name: 'gold-held',
+    check: needsCount,
+    evaluate: (condition, context) => ({
+      current: context.treasury()?.value() ?? 0,
+      target: condition.count as number,
+    }),
+  },
+  {
+    name: 'units-owned',
+    check: ({ unit, count }) => [
+      ...(isText(unit) ? [] : ["needs `unit`, a unit's class name"]),
+      ...(count === undefined || isCount(count)
+        ? []
+        : ['needs `count` to be a whole number above nought, or left out']),
+    ],
+    evaluate: ({ unit, count }, { game, player }) => ({
+      current: game.units
+        .getByPlayer(player)
+        .filter((owned): boolean => isA(owned, String(unit))).length,
+      target: isCount(count) ? count : 1,
+    }),
+  },
+  {
+    name: 'all-of',
+    check: nestedConditions,
+    evaluate: (condition, context) => {
+      const each = progressOfEach(condition, context);
+
+      return { current: each.filter(isMet).length, target: each.length };
+    },
+  },
+  {
+    name: 'any-of',
+    check: nestedConditions,
+    evaluate: (condition, context) =>
+      met(progressOfEach(condition, context).some(isMet)),
+  },
+];
+
+export default CONDITION_TYPES;

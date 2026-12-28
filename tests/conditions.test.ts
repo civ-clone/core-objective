@@ -1,0 +1,386 @@
+import {
+  conditionTypes,
+  defineObjectives,
+  evaluateCondition,
+  registerConditionType,
+} from '../objectives';
+import setUp, {
+  Bronze,
+  FIRST_YEAR,
+  Grain,
+  Guard,
+  Junk,
+  Spearman,
+  Writing,
+  warnings,
+} from './lib/setUp';
+import CONDITION_TYPES from '../conditions';
+import Game from '@civ-clone/core-game/Game';
+import Player from '@civ-clone/core-player/Player';
+import PlayerTreasury from '@civ-clone/core-treasury/PlayerTreasury';
+import { expect } from 'chai';
+
+describe('the condition types', (): void => {
+  it('should be the ten every game has', (): void => {
+    expect(CONDITION_TYPES.map(({ name }) => name)).eql([
+      'cities-owned',
+      'city-held',
+      'tiles-seen',
+      'advance-known',
+      'players-met',
+      'year-reached',
+      'gold-held',
+      'units-owned',
+      'all-of',
+      'any-of',
+    ]);
+  });
+
+  it('should count a player’s cities, without those destroyed, for `cities-owned`', async (): Promise<void> => {
+    const { city, game, shu, wei } = await setUp(),
+      condition = { type: 'cities-owned', count: 2 };
+
+    expect(evaluateCondition(condition, wei, game)).eql({
+      current: 0,
+      target: 2,
+    });
+
+    city(wei, 1, 1, 'Luoyang');
+    city(shu, 5, 5, 'Chengdu');
+
+    const second = city(wei, 3, 3, 'Xuchang');
+
+    expect(evaluateCondition(condition, wei, game)).eql({
+      current: 2,
+      target: 2,
+    });
+    expect(evaluateCondition(condition, shu, game).current).equal(1);
+
+    second.destroy(null);
+
+    expect(evaluateCondition(condition, wei, game).current).equal(1);
+  });
+
+  it('should find a city by its name, whatever its case, or by its tile, for `city-held`', async (): Promise<void> => {
+    const { city, game, shu, wei } = await setUp(),
+      named = { type: 'city-held', name: 'ye' },
+      placed = { type: 'city-held', at: { x: 4, y: 2 } };
+
+    expect(evaluateCondition(named, wei, game)).eql({ current: 0, target: 1 });
+
+    const ye = city(shu, 4, 2, 'Ye');
+
+    expect(evaluateCondition(named, wei, game).current).equal(0);
+    expect(evaluateCondition(placed, wei, game).current).equal(0);
+    expect(evaluateCondition(named, shu, game).current).equal(1);
+    expect(evaluateCondition(placed, shu, game).current).equal(1);
+
+    // Taken, it is the taker's, and no longer the loser's.
+    ye.capture(wei);
+
+    expect(evaluateCondition(named, wei, game)).eql({ current: 1, target: 1 });
+    expect(evaluateCondition(placed, wei, game).current).equal(1);
+    expect(evaluateCondition(named, shu, game).current).equal(0);
+  });
+
+  it('should count the tiles a player has seen, for `tiles-seen`', async (): Promise<void> => {
+    const { game, see, shu, wei } = await setUp(),
+      condition = { type: 'tiles-seen', count: 30 };
+
+    expect(evaluateCondition(condition, wei, game)).eql({
+      current: 0,
+      target: 30,
+    });
+
+    see(wei, 12);
+    see(shu, 40);
+
+    expect(evaluateCondition(condition, wei, game).current).equal(12);
+    expect(evaluateCondition(condition, shu, game).current).equal(40);
+  });
+
+  it('should find an advance by its class name, for `advance-known`', async (): Promise<void> => {
+    const { game, learn, shu, wei } = await setUp(),
+      condition = { type: 'advance-known', advance: 'Writing' };
+
+    learn(wei, Bronze);
+    learn(shu, Writing);
+
+    expect(evaluateCondition(condition, wei, game)).eql({
+      current: 0,
+      target: 1,
+    });
+    expect(evaluateCondition(condition, shu, game)).eql({
+      current: 1,
+      target: 1,
+    });
+  });
+
+  it('should count the other players a player has met, or find one by civilization, for `players-met`', async (): Promise<void> => {
+    const { game, meet, shu, wei, wu } = await setUp(),
+      two = { type: 'players-met', count: 2 },
+      metWu = { type: 'players-met', civilization: 'Wu' };
+
+    expect(evaluateCondition(two, wei, game)).eql({ current: 0, target: 2 });
+
+    meet(wei, shu);
+    // Twice is still one player met.
+    meet(shu, wei);
+
+    expect(evaluateCondition(two, wei, game).current).equal(1);
+    expect(evaluateCondition(metWu, wei, game)).eql({ current: 0, target: 1 });
+
+    meet(wu, wei);
+
+    expect(evaluateCondition(two, wei, game).current).equal(2);
+    expect(evaluateCondition(metWu, wei, game).current).equal(1);
+    // Shu has met Wei alone.
+    expect(evaluateCondition(two, shu, game).current).equal(1);
+    expect(evaluateCondition(metWu, shu, game).current).equal(0);
+  });
+
+  it('should read the year of the turn, for `year-reached`', async (): Promise<void> => {
+    const { game, turn, wei } = await setUp(),
+      condition = { type: 'year-reached', year: FIRST_YEAR + 4 };
+
+    turn();
+
+    expect(evaluateCondition(condition, wei, game)).eql({
+      current: FIRST_YEAR,
+      target: FIRST_YEAR + 4,
+    });
+
+    turn();
+    turn();
+
+    expect(evaluateCondition(condition, wei, game).current).equal(
+      FIRST_YEAR + 4
+    );
+  });
+
+  it('should read the player’s treasury, for `gold-held`', async (): Promise<void> => {
+    const { game, gold, shu, wei } = await setUp(),
+      condition = { type: 'gold-held', count: 150 };
+
+    gold(wei).add(120);
+    gold(shu).add(200);
+
+    expect(evaluateCondition(condition, wei, game)).eql({
+      current: 120,
+      target: 150,
+    });
+    expect(evaluateCondition(condition, shu, game).current).equal(200);
+  });
+
+  it('should read the treasury of the yield it was told holds gold, of a player with several', async (): Promise<void> => {
+    const withGrain = (game: Game, player: Player): void => {
+        const grain = new PlayerTreasury(
+          player,
+          Grain,
+          game.cityBuilds,
+          game.rules
+        );
+
+        grain.add(999);
+        game.playerTreasuries.register(grain);
+      },
+      condition = { type: 'gold-held', count: 150 },
+      untold = await setUp(),
+      told = await setUp(undefined, { gold: Grain });
+
+    withGrain(untold.game, untold.wei);
+    withGrain(told.game, told.wei);
+    untold.gold(untold.wei).add(500);
+
+    // Which of the two is gold was never said: none of it counts, and that is said once.
+    expect(
+      warnings((): void => {
+        expect(
+          evaluateCondition(condition, untold.wei, untold.game).current
+        ).equal(0);
+        evaluateCondition(condition, untold.wei, untold.game);
+      })
+    )
+      .length(1)
+      .and.satisfy(([warned]: string[]) =>
+        /more than one treasury/.test(warned)
+      );
+
+    expect(evaluateCondition(condition, told.wei, told.game).current).equal(
+      999
+    );
+  });
+
+  it('should count units of a class, and of those that extend it, for `units-owned`', async (): Promise<void> => {
+    const { game, shu, unit, wei } = await setUp(),
+      spearmen = { type: 'units-owned', unit: 'Spearman', count: 3 },
+      aJunk = { type: 'units-owned', unit: 'Junk' };
+
+    unit(wei, Spearman);
+    unit(wei, Guard);
+    unit(wei, Junk);
+    unit(shu, Spearman);
+
+    expect(evaluateCondition(spearmen, wei, game)).eql({
+      current: 2,
+      target: 3,
+    });
+    expect(evaluateCondition(aJunk, wei, game)).eql({ current: 1, target: 1 });
+    expect(evaluateCondition(aJunk, shu, game).current).equal(0);
+    expect(
+      evaluateCondition({ type: 'units-owned', unit: 'Guard' }, wei, game)
+        .current
+    ).equal(1);
+  });
+
+  it('should count how many of its conditions are met, for `all-of`, and ask for one, for `any-of`', async (): Promise<void> => {
+    const { city, game, learn, wei } = await setUp(),
+      conditions = [
+        { type: 'cities-owned', count: 1 },
+        { type: 'advance-known', advance: 'Writing' },
+        {
+          type: 'any-of',
+          conditions: [
+            { type: 'gold-held', count: 1000 },
+            { type: 'city-held', name: 'Ye' },
+          ],
+        },
+      ],
+      all = { type: 'all-of', conditions },
+      any = { type: 'any-of', conditions };
+
+    expect(evaluateCondition(all, wei, game)).eql({ current: 0, target: 3 });
+    expect(evaluateCondition(any, wei, game)).eql({ current: 0, target: 1 });
+
+    city(wei, 2, 2, 'Luoyang');
+
+    expect(evaluateCondition(all, wei, game)).eql({ current: 1, target: 3 });
+    expect(evaluateCondition(any, wei, game)).eql({ current: 1, target: 1 });
+
+    learn(wei, Writing);
+    city(wei, 5, 5, 'Ye');
+
+    expect(evaluateCondition(all, wei, game)).eql({ current: 3, target: 3 });
+  });
+
+  it('should read a player with no world, research, treasury or civilization as having nothing, without throwing', async (): Promise<void> => {
+    const { game } = await setUp(),
+      nobody = new Player(game.rules);
+
+    expect(
+      warnings((): void => {
+        CONDITION_TYPES.forEach(({ name }): void => {
+          const { current, target } = evaluateCondition(
+            {
+              type: name,
+              count: 1,
+              name: 'Ye',
+              advance: 'Writing',
+              unit: 'Junk',
+              year: 5000,
+              conditions: [{ type: 'gold-held', count: 1 }],
+            },
+            nobody,
+            game
+          );
+
+          expect(current, name).equal(name === 'year-reached' ? 200 : 0);
+          expect(target, name).above(0);
+        });
+      })
+    ).eql([]);
+  });
+});
+
+describe('a condition type of another package’s', (): void => {
+  const populous = {
+    name: 'citizens',
+    check: ({ count }: { count?: unknown }): string[] =>
+      Number.isInteger(count) ? [] : ['needs `count`, a whole number'],
+    evaluate: ({ count }: { count?: unknown }) => ({
+      current: 7,
+      target: count as number,
+    }),
+  };
+
+  it('should be registered in a game, and read as the built-in ones are', async (): Promise<void> => {
+    const { game, wei } = await setUp();
+
+    registerConditionType(game, populous);
+
+    expect(conditionTypes(game).map(({ name }) => name)).include('citizens');
+    expect(evaluateCondition({ type: 'citizens', count: 10 }, wei, game)).eql({
+      current: 7,
+      target: 10,
+    });
+
+    // A definition can name it, and its own check is asked.
+    defineObjectives(game, {
+      id: 'grow',
+      condition: { type: 'citizens', count: 10 },
+    });
+    expect(() =>
+      defineObjectives(game, {
+        id: 'grow-more',
+        condition: { type: 'citizens' },
+      })
+    ).throw(
+      /the objective 'grow-more': its condition \(citizens\) needs `count`, a whole number/
+    );
+  });
+
+  it('should be refused a name already taken, or no name or no way to be read', async (): Promise<void> => {
+    const { game } = await setUp();
+
+    registerConditionType(game, populous);
+
+    expect(() => registerConditionType(game, populous)).throw(
+      TypeError,
+      /'citizens' is already registered/
+    );
+    expect(() =>
+      registerConditionType(game, { ...populous, name: 'cities-owned' })
+    ).throw(TypeError, /'cities-owned' is already registered/);
+    expect(() =>
+      registerConditionType(game, { ...populous, name: 'Citizens!' })
+    ).throw(TypeError, /lower-case words/);
+    expect(() => registerConditionType(game, { name: 'nothing' } as any)).throw(
+      TypeError,
+      /`evaluate`/
+    );
+  });
+
+  it('should be read as not met, and warned of once, when it throws or answers with no number, or isn’t there', async (): Promise<void> => {
+    const { game, wei } = await setUp();
+
+    registerConditionType(
+      game,
+      {
+        name: 'broken',
+        evaluate: () => {
+          throw new Error('no such registry');
+        },
+      },
+      {
+        name: 'vague',
+        evaluate: () => ({ current: NaN, target: 1 }),
+      }
+    );
+
+    const warned = warnings((): void => {
+      ['broken', 'vague', 'missing'].forEach((type): void => {
+        expect(evaluateCondition({ type }, wei, game), type).eql({
+          current: 0,
+          target: 1,
+        });
+        // A second time says nothing more.
+        evaluateCondition({ type }, wei, game);
+      });
+    });
+
+    expect(warned).length(3);
+    expect(warned[0]).match(/'broken' couldn't be read.*no such registry/);
+    expect(warned[1]).match(/'vague' couldn't be read.*NaN of 1/);
+    expect(warned[2]).match(/no condition type 'missing' is registered/);
+  });
+});

@@ -1,0 +1,153 @@
+import { ObjectiveConditionType } from './conditions';
+import {
+  ObjectiveCondition,
+  ObjectiveDefinition,
+  ObjectiveProgress,
+  ObjectiveReward,
+  ObjectiveStatus,
+} from './ObjectiveDefinition';
+import PlayerObjective from './PlayerObjective';
+import AdditionalData from '@civ-clone/core-data-object/AdditionalData';
+import Game from '@civ-clone/core-game/Game';
+import Player from '@civ-clone/core-player/Player';
+import PlayerTreasury from '@civ-clone/core-treasury/PlayerTreasury';
+import Priority from '@civ-clone/core-rule/Priority';
+import Yield from '@civ-clone/core-yield/Yield';
+/** Options for `registerObjectives`. */
+export type ObjectiveOptions = {
+  /**
+   * The yield the treasury that gold is read from and paid into holds (the rule set's `Gold`), for `gold-held` and a
+   *  reward. Without, it is the player's only treasury: a player with several has no gold that this package can
+   *  find, which it warns of.
+   */
+  gold?: typeof Yield;
+  /** The rule's id starts `<prefix>:`. `core-objective` without. */
+  prefix?: string;
+  /**
+   * Where the check runs among the rules for the start of a player's turn: `Low` without, after a rule set's own
+   *  passes, so that what the turn's start gave (gold, a discovery) counts in that turn.
+   */
+  turnStart?: Priority;
+};
+/** The id of the rule `registerObjectives` makes, so that anything can switch it off or replace it. */
+export declare const objectiveRuleIds: (prefix?: string) => {
+  turnStart: string;
+};
+/** The condition types `game` has: the built-in ones, and any registered since. */
+export declare const conditionTypes: (game: Game) => ObjectiveConditionType[];
+/**
+ * Adds a kind of condition to `game`, for definitions to name as their `type`. A name is taken once: a second type of
+ *  a name is refused, the built-in names included.
+ */
+export declare const registerConditionType: (
+  game: Game,
+  ...types: ObjectiveConditionType[]
+) => void;
+/** The objectives defined in `game`, in the order they were defined. */
+export declare const objectiveDefinitions: (
+  game: Game
+) => ObjectiveDefinition[];
+/** The objective defined in `game` as `id`, or `null`. */
+export declare const objectiveDefinition: (
+  game: Game,
+  id: string
+) => ObjectiveDefinition | null;
+/**
+ * Defines objectives in `game`, as a plugin loads: on a new game and on a load alike, as nothing of a definition is
+ *  saved. They are checked first (`checkDefinitions`, against the game's condition types and the objectives it already
+ *  has), and an `ObjectiveError` with every problem is thrown if any is found, with none of them defined. So register
+ *  a condition type of your own before the definitions that use it.
+ */
+export declare const defineObjectives: (
+  game: Game,
+  ...definitions: ObjectiveDefinition[]
+) => void;
+/** The treasury `player`'s gold is in, or `null`: see `ObjectiveOptions.gold`. */
+export declare const goldTreasuryOf: (
+  player: Player,
+  game: Game
+) => PlayerTreasury | null;
+/**
+ * How far along `condition` is for `player`, read from `game` as it stands. Never throws: a condition of a type the
+ *  game doesn't have, or one whose type throws or answers with something that isn't a number, is not met, and is
+ *  warned of once.
+ */
+export declare const evaluateCondition: (
+  condition: ObjectiveCondition,
+  player: Player,
+  game: Game
+) => ObjectiveProgress;
+/**
+ * Checks `player`'s objectives against `game` as it stands. The start of each of their turns does this, and so does
+ *  assigning one; call it yourself where waiting for the next turn would be too late.
+ *
+ * Each `locked` one whose requirements are all complete becomes `active`. Each `active` one is read: its progress is
+ *  noted, and if its condition is met it is completed, or else if its `failsWhen` is met it is failed. Completing one,
+ *  in this order and once ever: its record says `complete`, with the turn; its reward is given; the
+ *  `ObjectiveCompleted` rules are processed; the game is ended if it `endsGame`. Then the pass goes round again, so
+ *  what that unlocked is active, and checked, at once.
+ *
+ * A record whose objective nothing loaded here defines is left exactly as it is, and warned of once.
+ */
+export declare const evaluateObjectives: (player: Player, game: Game) => void;
+/**
+ * Sets `player` the objectives `ids` (every one defined in `game`, without), with everything each requires, however
+ *  indirectly, and checks them at once. One with nothing to wait for starts `active`, and the rest `locked`. Returns
+ *  the records it made, those required first.
+ *
+ * One the player already has is left as it is, so this is safe to call again: on a load, say, where the save's records
+ *  are already in the game. An id nothing defines is refused, with an `ObjectiveError`, before anything is assigned.
+ *  A computer player can be given objectives, and they are checked as anyone's are, but it does nothing about them.
+ */
+export declare const assignObjectives: (
+  player: Player,
+  game: Game,
+  ids?: string[]
+) => PlayerObjective[];
+/** One of a player's objectives, as their client is sent it: plain data, enough to draw a list with no rules. */
+export type PlayerObjectiveData = {
+  /** The definition's id, which a UI package words it by. */
+  id: string;
+  status: ObjectiveStatus;
+  /** How far along it was when last checked: nought of nought for one that is `locked`. */
+  progress: ObjectiveProgress;
+  /** The ids of the objectives that must be complete first. */
+  requires: string[];
+  /** What completing it gives, or `null`. */
+  reward: ObjectiveReward | null;
+  /** The reason the game ends for when it is completed, or `null`. */
+  endsGame: string | null;
+  /** The turn it was completed in, or `null`. */
+  completedTurn: number | null;
+  /** The turn it failed in, or `null`. */
+  failedTurn: number | null;
+};
+/**
+ * `player`'s objectives as their client is sent them, in the order they were assigned. Read from the records and the
+ *  definitions, and never from the game, so it is quick however often it is asked: the progress is the last check's.
+ *  A record whose objective nothing loaded here defines is left out, as there is nothing to say of it.
+ */
+export declare const playerObjectivesOf: (
+  player: Player,
+  game: Game
+) => PlayerObjectiveData[];
+/**
+ * Each player's objectives as `objectives`, a key of that player's own data: `playerObjectivesOf`. A player's data
+ *  holds their own and nobody else's. Who is sent a player's data in full is the host's to say.
+ */
+export declare const getAdditionalData: (game: Game) => AdditionalData[];
+/**
+ * Objectives in `game`, once: a second call does nothing, so each plugin that has objectives can call it, and the
+ *  first one's options stand. It registers:
+ *  - the record's class, so a save can name it (`game.classes`);
+ *  - each player's `objectives` among their own data (`game.additionalData`, as `getAdditionalData`);
+ *  - the rule that checks a player's objectives at the start of each of their turns (`objectiveRuleIds`).
+ *
+ * All of it is the game's own: importing this package registers nothing, and one game's objectives, condition types
+ *  and records are no other's.
+ */
+export declare const registerObjectives: (
+  game: Game,
+  { gold, prefix, turnStart }?: ObjectiveOptions
+) => void;
+export default registerObjectives;
