@@ -134,9 +134,9 @@ describe('checkDefinitions', (): void => {
       "(city-held) needs `at`, the city's tile: `x` and `y`, each a whole number",
     ]);
     expect(said({ type: 'counted' })).eql([
-      '(counted) needs `target`, a whole number above nought',
+      '(counted) needs `count`, a whole number above nought',
     ]);
-    expect(said({ type: 'counted', target: 3 })).eql([]);
+    expect(said({ type: 'counted', count: 3 })).eql([]);
     expect(said({ type: 'city-held', at: { x: 4, y: 2 } })).eql([]);
     expect(said({ type: 'advance-known' })).eql([
       "(advance-known) needs `advance`, an advance's class name",

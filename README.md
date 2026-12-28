@@ -95,7 +95,7 @@ export const registerStory = (game: Game): void => {
         players
           .filter((player) => player.civilization() instanceof Wei)
           .forEach((player) =>
-            assignObjectives(player, game, { group: 'three-kingdoms:wei' })
+            assignObjectives(player, { group: 'three-kingdoms:wei' })
           )
       )
     )
@@ -103,10 +103,17 @@ export const registerStory = (game: Game): void => {
 };
 ```
 
-`assignObjectives(player, game, { group })` sets the player every objective defined with that `group`, and
-`assignObjectives(player, game, ['three-kingdoms:wei/unite-the-realm'])` the ones listed. Either way everything they
+`assignObjectives(player, { group })` sets the player every objective defined with that `group`, and
+`assignObjectives(player, ['three-kingdoms:wei/unite-the-realm'])` the ones listed. Either way everything they
 require comes with them, however indirectly. There is no assigning everything defined in the game: another plugin's
 objectives are another story. An objective the player already has is left as it is, so it is safe to call again.
+
+A rule names no game. `assignObjectives`, `advanceObjective` and `evaluateObjectives` find the game the player is in
+themselves (`gameOf(player)`), and that is the form to use in a rule: a rule is made once, with the game the plugin
+loaded into, and a host that loads a save may process it for another game that shares its rules (see
+[The save format](#the-save-format)). A game the rule had kept would then be the wrong one. Each also takes the game
+after the player (`assignObjectives(player, game, …)`) for where you hold the right one, in a test say. With no game
+given, a player in no game that has objectives registered is an error.
 
 A step is `locked` until every objective in its `requires` is complete. If one of them fails, it stays locked: give
 the story another way on with an `ObjectiveFailed` rule that assigns something else.
@@ -172,7 +179,7 @@ so changing a definition afterwards changes nothing.
 | `units-owned` | `unit`, `count` (1 without) | has that many units of that class, or of a class that extends it |
 | `all-of` | `conditions` | meets every one of them. Its progress is how many are met |
 | `any-of` | `conditions` | meets one of them |
-| `counted` | `target` | has had that much counted towards the objective by `advanceObjective`: see below |
+| `counted` | `count` | has had that much counted towards the objective by `advanceObjective`: see below |
 
 An advance, a unit and a civilization are named by class name: the class's own (`Writing`), or the name a save has for
 it where that differs. Nothing checks that the name is in the game, as that depends on what else is loaded: a name
@@ -205,7 +212,10 @@ registerConditionType(game, {
 ```
 
 Name it after your plugin, `<owner>:<what>`, so no other package's meets it. Register it before the definitions that
-use it; the same type registered again does nothing. With `parameters`, a condition with any other key is refused, as the
+use it. The first type of a name is kept: registering a name the game already has does nothing, and doesn't throw, so
+this can run again on a game made to load into, which starts with the first game's types. To take a name over on
+purpose, a built-in one included, pass `{ replace: true }` after the type, which changes that game alone. Several
+types go in as a list. With `parameters`, a condition with any other key is refused, as the
 built-in types' are. `evaluate` reads the game and changes nothing. It may be called before
 the player has a world, research or a treasury, so read anything missing as nought. One that throws is read as not met,
 and warned of once. `context.evaluate(condition)` reads another condition, for a type made of others,
@@ -218,8 +228,8 @@ import { ObjectiveCompleted, ObjectiveFailed } from '@civ-clone/core-objective';
 
 game.rules.register(
   new ObjectiveCompleted(
-    new Effect((playerObjective, definition, player, game) => {
-      // definition.id, and the game it happened in
+    new Effect((playerObjective, definition, game) => {
+      // playerObjective.player(), definition.id, and the game it happened in
     })
   )
 );
@@ -239,29 +249,31 @@ a unit". For those there is `counted`, whose progress is a count kept on the pla
 ```ts
 defineObjectives(game, {
   id: 'my-plugin:win-three-battles',
-  condition: { type: 'counted', target: 3 },
+  condition: { type: 'counted', count: 3 },
 });
 
 game.rules.register(
   new Defeated(
     new Effect((defeated, by) => {
-      advanceObjective(by.player(), game, 'my-plugin:win-three-battles');
+      advanceObjective(by.player(), 'my-plugin:win-three-battles');
     })
   )
 );
 ```
 
-It counts only towards an objective the player has that is `active`, and checks their objectives at once. An
-objective has one count: every `counted` condition in it reads the same one.
+It counts only towards an objective the player has that is `active`, saying whether it did, and checks their
+objectives at once. A fourth battle counts nothing. `advanceObjective(player, id, 2)` counts two: what is counted is a
+whole number above nought, and anything else throws. An objective has one count: every `counted` condition in it reads
+the same one.
 
 Objectives are otherwise checked at the start of a turn, so a city founded in a turn completes "found a city" at the
-start of the next. `evaluateObjectives(player, game)` checks at once, for a plugin to call after anything it wants
+start of the next. `evaluateObjectives(player)` checks at once, for a plugin to call after anything it wants
 noticed in the same turn:
 
 ```ts
 game.rules.register(
   new CityCreated(
-    new Effect((city) => evaluateObjectives(city.player(), game))
+    new Effect((city) => evaluateObjectives(city.player()))
   )
 );
 ```
@@ -324,8 +336,9 @@ A host loads a save into a game its plugins have just loaded into, as web-render
 core-save-game's `gameForLoad(game)` shares the first game's rules: call `registerObjectives(loaded)` before
 hydrating, and the rule and the `objectives` key they share read it for its own players, with the first game's
 definitions and condition types. A plugin's own `defineObjectives` and `registerConditionType` can run on it again:
-what it already has, exactly as it is, is passed over. The games that share rules are held weakly, and the rule holds
-none of them, so one that nothing else uses is let go. The rule finds a player's game by the game's `players`.
+a definition it already has, exactly as it is, is passed over, and so is a condition type whose name it already has.
+The games objectives are registered in are held weakly, and the rule holds none of them, so one that nothing else uses
+is let go. The rule finds a player's game by the game's `players`, as `gameOf(player)` does for a plugin's own rules.
 
 Definitions, condition types and records are each game's own (`game.extension`, `game.classes`, `game.additionalData`
 and `game.rules`). Importing the package registers nothing, and a second game in the same process starts with none of
@@ -367,14 +380,15 @@ Locked objectives are sent too, so a page can show what is to come or hide it.
 | `objectiveRuleIds(prefix?)` | That rule's id, to switch it off or replace it: `core-objective:player/turn-start/objectives` |
 | `defineObjectives(game, ...definitions)` | Defines objectives in a game, checked first |
 | `objectiveDefinitions(game)`, `objectiveDefinition(game, id)` | What is defined |
-| `assignObjectives(player, game, ids \| { group })`, `ObjectiveSelection` | Sets a player objectives, by id or by group, with what they require, and checks them |
-| `advanceObjective(player, game, id, by = 1)` | Counts towards a `counted` objective, and checks at once |
-| `evaluateObjectives(player, game)` | Checks a player's objectives now |
-| `evaluateCondition(condition, player, game, playerObjective?)` | How far along a condition is for a player; the record gives a `counted` condition its count. Never throws |
-| `registerConditionType(game, ...types)`, `conditionTypes(game)`, `CONDITION_TYPES` | A game's condition types, and the built-in ones |
+| `assignObjectives(player, game?, ids \| { group })`, `ObjectiveSelection` | Sets a player objectives, by id or by group, with what they require, and checks them |
+| `advanceObjective(player, game?, id, by = 1)` | Counts towards a `counted` objective, and checks at once. `by` is a whole number above nought |
+| `evaluateObjectives(player, game?)` | Checks a player's objectives now |
+| `gameOf(player)` | The game a player is in, of those with objectives registered, or `null`: what the three above use when `game` is left out |
+| `evaluateCondition(condition, player, game, { playerObjective? })` | How far along a condition is for a player; the record gives a `counted` condition its count. Never throws |
+| `registerConditionType(game, type \| types, { replace? })`, `conditionTypes(game)`, `CONDITION_TYPES` | A game's condition types, and the built-in ones |
 | `ObjectiveConditionType`, `ConditionContext`, `ConditionCheck` | What a condition type is, and what it is given |
 | `PlayerObjective`, `PlayerObjectiveRegistry`, `playerObjectives` | A player's record of an objective, the registry of them, and the extension a game keeps it as: `game.extension(playerObjectives)` |
-| `ObjectiveCompleted`, `ObjectiveFailed` | The rules processed as an objective is completed or failed, with the record, its definition, the player and the game |
+| `ObjectiveCompleted`, `ObjectiveFailed` | The rules processed as an objective is completed or failed, with the record, its definition and the game |
 | `playerObjectivesOf(player, game)`, `PlayerObjectiveData`, `getAdditionalData(game)` | What a client is sent, and the `AdditionalData` that sends it |
 | `checkDefinitions(definitions, types?, known?)`, `assertDefinitions(…)`, `checkCondition(condition, what, types?)`, `ObjectiveError` | What is wrong with some definitions, with no game needed |
 | `goldTreasuryOf(player, game)`, `isA(value, name)` | The treasury gold is read from and paid into, and whether something's class goes by a name: for condition types |

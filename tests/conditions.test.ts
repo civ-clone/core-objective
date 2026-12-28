@@ -3,7 +3,9 @@ import {
   defineObjectives,
   evaluateCondition,
   registerConditionType,
+  registerObjectives,
 } from '../objectives';
+import { gameForLoad } from '@civ-clone/core-save-game/gameForLoad';
 import setUp, {
   Bronze,
   FIRST_YEAR,
@@ -339,40 +341,72 @@ describe('a condition type of another package’s', (): void => {
     );
   });
 
-  it('should be registered under its owner’s name, and again as it is without a word', async (): Promise<void> => {
-    const { game, wei } = await setUp(),
-      mine = { ...populous, name: 'my-plugin:citizens' };
+  // As a plugin writes it: a literal, made anew each time its registration runs.
+  const mine = (current: number = 7): ObjectiveConditionType => ({
+    name: 'my-plugin:citizens',
+    evaluate: ({ count }) => ({ current, target: count as number }),
+  });
 
-    registerConditionType(game, mine);
-    // The same again: itself, or another object with the same functions.
-    registerConditionType(game, mine, { ...mine });
+  it('should keep the first type of a name, without a word, when its name is registered again', async (): Promise<void> => {
+    const { game, wei } = await setUp(),
+      read = (type: string) =>
+        evaluateCondition({ type, count: 9 }, wei, game).current;
+
+    registerConditionType(game, mine());
+    // The same registration again, and another type under the name: neither throws, and the first is kept.
+    registerConditionType(game, [mine(), mine(8)]);
 
     expect(
       conditionTypes(game).filter(({ name }) => name === 'my-plugin:citizens')
     ).length(1);
-    expect(
-      evaluateCondition({ type: 'my-plugin:citizens', count: 9 }, wei, game)
-    ).eql({ current: 7, target: 9 });
-    // Another under the name is still refused.
-    expect(() =>
-      registerConditionType(game, {
-        ...mine,
-        evaluate: () => ({ current: 0, target: 1 }),
-      })
-    ).throw(TypeError, /'my-plugin:citizens' is already registered/);
+    expect(read('my-plugin:citizens')).equal(7);
+
+    // A built-in name is kept as it is too.
+    registerConditionType(game, { ...mine(100), name: 'cities-owned' });
+
+    expect(read('cities-owned')).equal(0);
   });
 
-  it('should be refused a name already taken, or no name or no way to be read', async (): Promise<void> => {
+  it('should take a name from the type that has it when told to replace it, in that game alone', async (): Promise<void> => {
+    const { game, wei } = await setUp((game: Game): void =>
+        registerConditionType(game, mine())
+      ),
+      loaded = gameForLoad(game);
+
+    registerObjectives(loaded);
+    registerConditionType(loaded, mine(8), { replace: true });
+    registerConditionType(
+      loaded,
+      { ...mine(100), name: 'cities-owned' },
+      {
+        replace: true,
+      }
+    );
+
+    const read = (type: string, of: Game) =>
+      evaluateCondition({ type, count: 9 }, wei, of).current;
+
+    expect(read('my-plugin:citizens', loaded)).equal(8);
+    expect(read('cities-owned', loaded)).equal(100);
+    // The game it was made from has its own, as they were.
+    expect(read('my-plugin:citizens', game)).equal(7);
+    expect(read('cities-owned', game)).equal(0);
+
+    // And a game made from one that replaced a type starts with the replacement.
+    const again = gameForLoad(loaded);
+
+    registerObjectives(again);
+
+    expect(
+      conditionTypes(again)
+        .find(({ name }) => name === 'cities-owned')!
+        .evaluate({ type: 'cities-owned' }, {} as any).current
+    ).equal(100);
+  });
+
+  it('should be refused a name that isn’t one, or no name or no way to be read', async (): Promise<void> => {
     const { game } = await setUp();
 
-    registerConditionType(game, populous);
-
-    expect(() =>
-      registerConditionType(game, { ...populous, parameters: ['count'] })
-    ).throw(TypeError, /'citizens' is already registered/);
-    expect(() =>
-      registerConditionType(game, { ...populous, name: 'cities-owned' })
-    ).throw(TypeError, /'cities-owned' is already registered/);
     expect(() =>
       registerConditionType(game, { ...populous, name: 'Citizens!' })
     ).throw(TypeError, /lower-case words/);
@@ -385,8 +419,7 @@ describe('a condition type of another package’s', (): void => {
   it('should be read as not met, and warned of once, when it throws or answers with no number, or isn’t there', async (): Promise<void> => {
     const { game, wei } = await setUp();
 
-    registerConditionType(
-      game,
+    registerConditionType(game, [
       {
         name: 'broken',
         evaluate: () => {
@@ -396,8 +429,8 @@ describe('a condition type of another package’s', (): void => {
       {
         name: 'vague',
         evaluate: () => ({ current: NaN, target: 1 }),
-      }
-    );
+      },
+    ]);
 
     const warned = warnings((): void => {
       ['broken', 'vague', 'missing'].forEach((type): void => {

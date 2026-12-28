@@ -75,7 +75,7 @@ export declare const isA: (value: unknown, name: string) => boolean;
  * | `units-owned` | `unit` (a class name), `count` (1 without) | has that many units of that class, or of one that extends it |
  * | `all-of` | `conditions` | meets every one of them |
  * | `any-of` | `conditions` | meets one of them |
- * | `counted` | `target` | has had that much counted towards the objective, by `advanceObjective` |
+ * | `counted` | `count` | has had that much counted towards the objective, by `advanceObjective` |
  */
 export declare const CONDITION_TYPES: readonly ObjectiveConditionType[];
 export default CONDITION_TYPES;

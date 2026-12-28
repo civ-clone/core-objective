@@ -59,16 +59,45 @@ type Book = {
   warned: Set<string>;
 };
 
-const books = new WeakMap<Game, Book>(),
-  // The games that share a rule registry, for the one rule in it to find the game a player is in: a game made to
-  //  load into (core-save-game's `gameForLoad`) shares the rules of the game it was made from. Each is held weakly,
-  //  and the rule holds none of them, so a game nothing else uses any more is let go.
-  sharers = new WeakMap<object, WeakRef<Game>[]>();
+const books = new WeakMap<Game, Book>();
 
-const sharing = (rules: object): Game[] =>
-  (sharers.get(rules) ?? [])
+// The games objectives are registered in, oldest first, to find the game a player is in. Each is held weakly, and no
+//  rule or key holds one, so a game nothing else uses any more is let go.
+let registered: WeakRef<Game>[] = [];
+
+const registeredGames = (): Game[] =>
+  registered
     .map((held: WeakRef<Game>): Game | undefined => held.deref())
     .filter((game: Game | undefined): game is Game => game !== undefined);
+
+// Those that share a rule registry: a game made to load into (core-save-game's `gameForLoad`) shares the rules of the
+//  game it was made from.
+const sharing = (rules: object): Game[] =>
+  registeredGames().filter((game: Game): boolean => game.rules === rules);
+
+/**
+ * The game `player` is in, of those objectives are registered in, or `null` when they are in none: the last
+ *  registered that has them. For a plugin's own rules, which are made once and may be processed for more than one
+ *  game: a game made to load into (core-save-game's `gameForLoad`) shares the rules of the game it was made from, so
+ *  a rule that kept the game it was made with would be reading the wrong one.
+ */
+export const gameOf = (player: Player): Game | null =>
+  registeredGames()
+    .reverse()
+    .find((game: Game): boolean => game.players.includes(player)) ?? null;
+
+// For a call that left its game out.
+const gameFor = (player: Player): Game => {
+  const game = gameOf(player);
+
+  if (game === null) {
+    throw new TypeError(
+      'This player is in no game that objectives are registered in: register the game (`registerObjectives`) and add the player to it first, or pass the game.'
+    );
+  }
+
+  return game;
+};
 
 // By game, and never shared: a second game in the same process starts with the built-in condition types and nothing
 //  else.
@@ -121,48 +150,37 @@ export const conditionTypes = (game: Game): ObjectiveConditionType[] => [
 ];
 
 /**
- * Adds a kind of condition to `game`, for definitions to name as their `type`. A name is taken once: another type of
- *  a name is refused, the built-in names included. The same type again (the same object, or one with the same
- *  functions and parameters) does nothing, so a plugin's own registration can run again in a game made to load into.
+ * Adds a kind of condition, or several, to `game`, for definitions to name as their `type`. The first type of a name
+ *  is kept: registering a name the game already has does nothing, the built-in names included, so a plugin's own
+ *  registration can run again in a game made to load into, which starts with the types of the game it was made from.
+ *  With `replace`, the type given takes the name instead, in this game alone.
  */
 export const registerConditionType = (
   game: Game,
-  ...types: ObjectiveConditionType[]
+  types: ObjectiveConditionType | ObjectiveConditionType[],
+  { replace = false }: { replace?: boolean } = {}
 ): void => {
   const book = bookOf(game);
 
-  types.forEach((type: ObjectiveConditionType): void => {
-    if (
-      typeof type?.name !== 'string' ||
-      !CONDITION_TYPE_NAME.test(type.name) ||
-      typeof type.evaluate !== 'function'
-    ) {
-      throw new TypeError(
-        'A condition type has a `name` of lower-case words and digits joined by hyphens, which may follow an owner and a `:`, and an `evaluate` function.'
-      );
+  (Array.isArray(types) ? types : [types]).forEach(
+    (type: ObjectiveConditionType): void => {
+      if (
+        typeof type?.name !== 'string' ||
+        !CONDITION_TYPE_NAME.test(type.name) ||
+        typeof type.evaluate !== 'function'
+      ) {
+        throw new TypeError(
+          'A condition type has a `name` of lower-case words and digits joined by hyphens, which may follow an owner and a `:`, and an `evaluate` function.'
+        );
+      }
+
+      if (book.conditionTypes.has(type.name) && !replace) {
+        return;
+      }
+
+      book.conditionTypes.set(type.name, type);
     }
-
-    const existing = book.conditionTypes.get(type.name);
-
-    if (
-      existing !== undefined &&
-      (existing === type ||
-        (existing.evaluate === type.evaluate &&
-          existing.check === type.check &&
-          JSON.stringify(existing.parameters) ===
-            JSON.stringify(type.parameters)))
-    ) {
-      return;
-    }
-
-    if (existing !== undefined) {
-      throw new TypeError(
-        `The condition type '${type.name}' is already registered in this game.`
-      );
-    }
-
-    book.conditionTypes.set(type.name, type);
-  });
+  );
 };
 
 // `value` as text that is the same for the same plain data, whatever order its keys were written in.
@@ -288,7 +306,7 @@ export const evaluateCondition = (
   condition: ObjectiveCondition,
   player: Player,
   game: Game,
-  playerObjective: PlayerObjective | null = null
+  { playerObjective = null }: { playerObjective?: PlayerObjective | null } = {}
 ): ObjectiveProgress => {
   const type = bookOf(game).conditionTypes.get(condition?.type);
 
@@ -309,7 +327,7 @@ export const evaluateCondition = (
     player,
     count: (): number => playerObjective?.count() ?? 0,
     evaluate: (nested: ObjectiveCondition): ObjectiveProgress =>
-      evaluateCondition(nested, player, game, playerObjective),
+      evaluateCondition(nested, player, game, { playerObjective }),
     treasury: (): PlayerTreasury | null => goldTreasuryOf(player, game),
   };
 
@@ -390,7 +408,12 @@ const endFor = (
 
 /**
  * Checks `player`'s objectives against `game` as it stands. The start of each of their turns does this, and so does
- *  assigning one; call it yourself where waiting for the next turn would be too late.
+ *  assigning one; call it yourself where waiting for the next turn would be too late. Without `game`, it is the game
+ *  the player is in (`gameOf`): leave it out in a rule, which may be processed for a game other than the one it was
+ *  made with.
+ *
+ * A check asked for while one is under way in the same game waits its turn. If one throws (a plugin's rule did),
+ *  those waiting are still checked, and then what was thrown first is thrown on.
  *
  * Each `locked` one whose requirements are all complete becomes `active`. Each `active` one is read: its progress is
  *  noted, and if its condition is met it is completed, or else if its `failsWhen` is met it is failed. Completing one,
@@ -400,7 +423,10 @@ const endFor = (
  *
  * A record whose objective nothing loaded here defines is left exactly as it is, and warned of once.
  */
-export const evaluateObjectives = (player: Player, game: Game): void => {
+export const evaluateObjectives = (
+  player: Player,
+  game: Game = gameFor(player)
+): void => {
   const book = bookOf(game);
 
   book.waiting.add(player);
@@ -414,16 +440,28 @@ export const evaluateObjectives = (player: Player, game: Game): void => {
 
   book.checking = true;
 
+  // What a check threw (a rule of a plugin's): the players waiting are still checked, each of them, and then the
+  //  first thing thrown is thrown on.
+  const thrown: unknown[] = [];
+
   try {
     while (book.waiting.size > 0) {
       const [next] = book.waiting;
 
       book.waiting.delete(next);
-      checkAll(next, game, book);
+
+      try {
+        checkAll(next, game, book);
+      } catch (error) {
+        thrown.push(error);
+      }
     }
   } finally {
     book.checking = false;
-    book.waiting.clear();
+  }
+
+  if (thrown.length > 0) {
+    throw thrown[0];
   }
 };
 
@@ -490,12 +528,9 @@ const checkAll = (player: Player, game: Game, book: Book): void => {
           changed = true;
         }
 
-        const progress = evaluateCondition(
-          definition.condition,
-          player,
-          game,
-          playerObjective
-        );
+        const progress = evaluateCondition(definition.condition, player, game, {
+          playerObjective,
+        });
 
         playerObjective.setProgress(progress);
 
@@ -519,7 +554,6 @@ const checkAll = (player: Player, game: Game, book: Book): void => {
               ObjectiveCompleted,
               playerObjective,
               definition,
-              player,
               game
             );
           } finally {
@@ -534,12 +568,9 @@ const checkAll = (player: Player, game: Game, book: Book): void => {
         if (
           definition.failsWhen !== undefined &&
           isMet(
-            evaluateCondition(
-              definition.failsWhen,
-              player,
-              game,
-              playerObjective
-            )
+            evaluateCondition(definition.failsWhen, player, game, {
+              playerObjective,
+            })
           ) &&
           playerObjective.fail(game.turn.value())
         ) {
@@ -549,7 +580,6 @@ const checkAll = (player: Player, game: Game, book: Book): void => {
             ObjectiveFailed,
             playerObjective,
             definition,
-            player,
             game
           );
         }
@@ -572,12 +602,34 @@ export type ObjectiveSelection = string[] | { group: string };
  *  are already in the game. An id nothing defines, or a group nothing is in, is refused, with an `ObjectiveError`,
  *  before anything is assigned. A computer player can be given objectives, and they are checked as anyone's are, but
  *  it does nothing about them.
+ *
+ * Without `game`, it is the game the player is in (`gameOf`): leave it out in a rule.
  */
-export const assignObjectives = (
+export function assignObjectives(
+  player: Player,
+  which: ObjectiveSelection
+): PlayerObjective[];
+export function assignObjectives(
   player: Player,
   game: Game,
   which: ObjectiveSelection
-): PlayerObjective[] => {
+): PlayerObjective[];
+export function assignObjectives(
+  player: Player,
+  gameOrWhich: Game | ObjectiveSelection,
+  selection?: ObjectiveSelection
+): PlayerObjective[] {
+  // The game is left out when what stands in its place is a selection.
+  const without =
+      selection === undefined &&
+      (Array.isArray(gameOrWhich) ||
+        typeof (gameOrWhich as { group?: unknown } | null | undefined)
+          ?.group === 'string'),
+    game = without
+      ? gameFor(player)
+      : ((gameOrWhich ?? gameFor(player)) as Game),
+    which = (without ? gameOrWhich : selection) as ObjectiveSelection;
+
   const book = bookOf(game),
     registry = game.extension(playerObjectives);
 
@@ -643,29 +695,53 @@ export const assignObjectives = (
   evaluateObjectives(player, game);
 
   return made;
-};
+}
 
 /**
  * Counts `by` (1 without) towards `player`'s objective `id`, for a `counted` condition to read, and checks their
  *  objectives at once: for a plugin's own rules to call as something happens ("win three battles" counts each battle
  *  won). Only an `active` objective is counted towards: returns whether it was. What is counted is saved with the
- *  record.
+ *  record. `by` is a whole number above nought: anything else throws.
+ *
+ * Leave `game` out in a rule: the player's own game is found (`gameOf`), where a game the rule was made with may be
+ *  another, the one a game made to load into was made from.
  */
-export const advanceObjective = (
+export function advanceObjective(
+  player: Player,
+  id: string,
+  by?: number
+): boolean;
+export function advanceObjective(
   player: Player,
   game: Game,
   id: string,
-  by: number = 1
-): boolean => {
+  by?: number
+): boolean;
+export function advanceObjective(
+  player: Player,
+  gameOrId: Game | string,
+  idOrBy?: string | number,
+  amount?: number
+): boolean {
+  const without = typeof gameOrId === 'string',
+    game = without ? gameFor(player) : (gameOrId as Game),
+    id = (without ? gameOrId : idOrBy) as string,
+    given: unknown = without ? idOrBy : amount,
+    by = given === undefined ? 1 : given;
+
+  if (typeof by !== 'number' || !Number.isInteger(by) || by <= 0) {
+    throw new TypeError(
+      `What is counted towards an objective is a whole number above nought, and not ${String(
+        by
+      )}.`
+    );
+  }
+
   const playerObjective = game
     .extension(playerObjectives)
     .getByPlayerAndObjective(player, id);
 
-  if (
-    playerObjective === null ||
-    playerObjective.status() !== 'active' ||
-    !Number.isFinite(by)
-  ) {
+  if (playerObjective === null || playerObjective.status() !== 'active') {
     return false;
   }
 
@@ -673,7 +749,7 @@ export const advanceObjective = (
   evaluateObjectives(player, game);
 
   return true;
-};
+}
 
 /** One of a player's objectives, as their client is sent it: plain data, enough to draw a list with no rules. */
 export type PlayerObjectiveData = {
@@ -738,8 +814,8 @@ export const playerObjectivesOf = (
 };
 
 // The game `player` is in, of those that share `rules`: the last to register that has them, so a game made to load
-//  into takes its own players and leaves the first game its own. It holds no game: see `sharers`.
-const gameOf =
+//  into takes its own players and leaves the first game its own. It holds no game: see `registered`.
+const playingIn =
   (rules: object): ((player: Player) => Game | null) =>
   (player: Player): Game | null =>
     sharing(rules)
@@ -798,8 +874,12 @@ export const registerObjectives = (
   book.gold = gold ?? from?.gold ?? null;
   book.prefix = prefix ?? from?.prefix;
 
+  // Its own copy of them, so replacing a type in one game leaves the other's.
   from?.conditionTypes.forEach((type, name): void => {
-    if (!book.conditionTypes.has(name)) {
+    if (
+      !book.conditionTypes.has(name) ||
+      CONDITION_TYPES.includes(book.conditionTypes.get(name)!)
+    ) {
       book.conditionTypes.set(name, type);
     }
   });
@@ -810,13 +890,12 @@ export const registerObjectives = (
   });
 
   // Those still in use, and this one.
-  sharers.set(
-    game.rules,
-    [...others, game].map((sharer: Game): WeakRef<Game> => new WeakRef(sharer))
+  registered = [...registeredGames(), game].map(
+    (held: Game): WeakRef<Game> => new WeakRef(held)
   );
 
   // Of the registry alone: a rule or a key that held the game would keep it for as long as the registry is.
-  const current = gameOf(game.rules),
+  const current = playingIn(game.rules),
     ruleId = objectiveRuleIds(book.prefix).turnStart;
 
   if (game.classes.get('PlayerObjective') !== PlayerObjective) {

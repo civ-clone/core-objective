@@ -65,7 +65,7 @@ const progressOfEach = (condition, context) => (Array.isArray(condition.conditio
  * | `units-owned` | `unit` (a class name), `count` (1 without) | has that many units of that class, or of one that extends it |
  * | `all-of` | `conditions` | meets every one of them |
  * | `any-of` | `conditions` | meets one of them |
- * | `counted` | `target` | has had that much counted towards the objective, by `advanceObjective` |
+ * | `counted` | `count` | has had that much counted towards the objective, by `advanceObjective` |
  */
 exports.CONDITION_TYPES = [
     {
@@ -181,11 +181,11 @@ exports.CONDITION_TYPES = [
     },
     {
         name: 'counted',
-        parameters: ['target'],
-        check: ({ target }) => isCount(target) ? [] : ['needs `target`, a whole number above nought'],
-        evaluate: ({ target }, context) => ({
+        parameters: ['count'],
+        check: needsCount,
+        evaluate: ({ count }, context) => ({
             current: context.count(),
-            target: target,
+            target: count,
         }),
     },
 ];

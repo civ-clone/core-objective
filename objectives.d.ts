@@ -29,6 +29,13 @@ export type ObjectiveOptions = {
    */
   turnStart?: Priority;
 };
+/**
+ * The game `player` is in, of those objectives are registered in, or `null` when they are in none: the last
+ *  registered that has them. For a plugin's own rules, which are made once and may be processed for more than one
+ *  game: a game made to load into (core-save-game's `gameForLoad`) shares the rules of the game it was made from, so
+ *  a rule that kept the game it was made with would be reading the wrong one.
+ */
+export declare const gameOf: (player: Player) => Game | null;
 /** The id of the rule `registerObjectives` makes, so that anything can switch it off or replace it. */
 export declare const objectiveRuleIds: (prefix?: string) => {
   turnStart: string;
@@ -36,13 +43,19 @@ export declare const objectiveRuleIds: (prefix?: string) => {
 /** The condition types `game` has: the built-in ones, and any registered since. */
 export declare const conditionTypes: (game: Game) => ObjectiveConditionType[];
 /**
- * Adds a kind of condition to `game`, for definitions to name as their `type`. A name is taken once: another type of
- *  a name is refused, the built-in names included. The same type again (the same object, or one with the same
- *  functions and parameters) does nothing, so a plugin's own registration can run again in a game made to load into.
+ * Adds a kind of condition, or several, to `game`, for definitions to name as their `type`. The first type of a name
+ *  is kept: registering a name the game already has does nothing, the built-in names included, so a plugin's own
+ *  registration can run again in a game made to load into, which starts with the types of the game it was made from.
+ *  With `replace`, the type given takes the name instead, in this game alone.
  */
 export declare const registerConditionType: (
   game: Game,
-  ...types: ObjectiveConditionType[]
+  types: ObjectiveConditionType | ObjectiveConditionType[],
+  {
+    replace,
+  }?: {
+    replace?: boolean | undefined;
+  }
 ) => void;
 /** The objectives defined in `game`, in the order they were defined. */
 export declare const objectiveDefinitions: (
@@ -82,11 +95,20 @@ export declare const evaluateCondition: (
   condition: ObjectiveCondition,
   player: Player,
   game: Game,
-  playerObjective?: PlayerObjective | null
+  {
+    playerObjective,
+  }?: {
+    playerObjective?: PlayerObjective | null | undefined;
+  }
 ) => ObjectiveProgress;
 /**
  * Checks `player`'s objectives against `game` as it stands. The start of each of their turns does this, and so does
- *  assigning one; call it yourself where waiting for the next turn would be too late.
+ *  assigning one; call it yourself where waiting for the next turn would be too late. Without `game`, it is the game
+ *  the player is in (`gameOf`): leave it out in a rule, which may be processed for a game other than the one it was
+ *  made with.
+ *
+ * A check asked for while one is under way in the same game waits its turn. If one throws (a plugin's rule did),
+ *  those waiting are still checked, and then what was thrown first is thrown on.
  *
  * Each `locked` one whose requirements are all complete becomes `active`. Each `active` one is read: its progress is
  *  noted, and if its condition is met it is completed, or else if its `failsWhen` is met it is failed. Completing one,
@@ -96,7 +118,7 @@ export declare const evaluateCondition: (
  *
  * A record whose objective nothing loaded here defines is left exactly as it is, and warned of once.
  */
-export declare const evaluateObjectives: (player: Player, game: Game) => void;
+export declare const evaluateObjectives: (player: Player, game?: Game) => void;
 /** Which objectives to assign: their ids, or the `group` they are all defined with. */
 export type ObjectiveSelection =
   | string[]
@@ -115,24 +137,38 @@ export type ObjectiveSelection =
  *  are already in the game. An id nothing defines, or a group nothing is in, is refused, with an `ObjectiveError`,
  *  before anything is assigned. A computer player can be given objectives, and they are checked as anyone's are, but
  *  it does nothing about them.
+ *
+ * Without `game`, it is the game the player is in (`gameOf`): leave it out in a rule.
  */
-export declare const assignObjectives: (
+export declare function assignObjectives(
+  player: Player,
+  which: ObjectiveSelection
+): PlayerObjective[];
+export declare function assignObjectives(
   player: Player,
   game: Game,
   which: ObjectiveSelection
-) => PlayerObjective[];
+): PlayerObjective[];
 /**
  * Counts `by` (1 without) towards `player`'s objective `id`, for a `counted` condition to read, and checks their
  *  objectives at once: for a plugin's own rules to call as something happens ("win three battles" counts each battle
  *  won). Only an `active` objective is counted towards: returns whether it was. What is counted is saved with the
- *  record.
+ *  record. `by` is a whole number above nought: anything else throws.
+ *
+ * Leave `game` out in a rule: the player's own game is found (`gameOf`), where a game the rule was made with may be
+ *  another, the one a game made to load into was made from.
  */
-export declare const advanceObjective: (
+export declare function advanceObjective(
+  player: Player,
+  id: string,
+  by?: number
+): boolean;
+export declare function advanceObjective(
   player: Player,
   game: Game,
   id: string,
   by?: number
-) => boolean;
+): boolean;
 /** One of a player's objectives, as their client is sent it: plain data, enough to draw a list with no rules. */
 export type PlayerObjectiveData = {
   /** The definition's id, which a UI package words it by. */

@@ -4,6 +4,7 @@ import {
   defineObjectives,
   evaluateCondition,
   evaluateObjectives,
+  gameOf,
   objectiveDefinition,
   objectiveDefinitions,
   objectiveRuleIds,
@@ -310,12 +311,12 @@ describe('counting towards an objective', (): void => {
       game,
       {
         id: 'win-three-battles',
-        condition: { type: 'counted', target: 3 },
+        condition: { type: 'counted', count: 3 },
         reward: { gold: 30 },
       },
       {
         id: 'then-two-more',
-        condition: { type: 'counted', target: 2 },
+        condition: { type: 'counted', count: 2 },
         requires: ['win-three-battles'],
       }
     );
@@ -354,11 +355,10 @@ describe('counting towards an objective', (): void => {
 
     assignAll(wei, game);
 
-    // Locked, not theirs, no such objective, and no number.
+    // Locked, not theirs, and no such objective.
     expect(advanceObjective(wei, game, 'then-two-more')).false;
     expect(advanceObjective(shu, game, 'win-three-battles')).false;
     expect(advanceObjective(wei, game, 'no-such')).false;
-    expect(advanceObjective(wei, game, 'win-three-battles', NaN)).false;
 
     advanceObjective(wei, game, 'win-three-battles', 3);
 
@@ -379,16 +379,104 @@ describe('counting towards an objective', (): void => {
     advanceObjective(wei, game, 'win-three-battles');
 
     const [record] = game.extension(playerObjectives).getByPlayer(wei),
-      condition = { type: 'counted', target: 3 };
+      condition = { type: 'counted', count: 3 };
 
     expect(evaluateCondition(condition, wei, game)).eql({
       current: 0,
       target: 3,
     });
-    expect(evaluateCondition(condition, wei, game, record)).eql({
+    expect(
+      evaluateCondition(condition, wei, game, { playerObjective: record })
+    ).eql({
       current: 1,
       target: 3,
     });
+    // Held by another condition, it reads the same record.
+    expect(
+      evaluateCondition(
+        { type: 'all-of', conditions: [condition] },
+        wei,
+        game,
+        {
+          playerObjective: record,
+        }
+      )
+    ).eql({ current: 0, target: 1 });
+
+    advanceObjective(wei, game, 'win-three-battles', 2);
+
+    expect(
+      evaluateCondition(
+        { type: 'all-of', conditions: [condition] },
+        wei,
+        game,
+        {
+          playerObjective: record,
+        }
+      )
+    ).eql({ current: 1, target: 1 });
+  });
+
+  it('should refuse to count anything but a whole number above nought, whatever the objective', async (): Promise<void> => {
+    const { game, wei } = await setUp(battles);
+
+    assignAll(wei, game);
+
+    [NaN, Infinity, 0, -1, 1.5, '2' as any, null as any].forEach((by): void => {
+      expect(
+        () => advanceObjective(wei, game, 'win-three-battles', by),
+        String(by)
+      ).throw(TypeError, /a whole number above nought/);
+      // One that isn't theirs to count towards, and with the game left out, too.
+      expect(() => advanceObjective(wei, 'no-such', by), String(by)).throw(
+        TypeError,
+        /a whole number above nought/
+      );
+    });
+
+    expect(game.extension(playerObjectives).getByPlayer(wei)[0].count()).equal(
+      0
+    );
+  });
+
+  it('should find the player’s game itself when none is given', async (): Promise<void> => {
+    const { game, wei } = await setUp(battles),
+      other = await setUp(battles);
+
+    expect(gameOf(wei) === game).true;
+    expect(gameOf(other.wei) === other.game).true;
+
+    expect(assignObjectives(wei, ['win-three-battles'])).length(1);
+    expect(advanceObjective(wei, 'win-three-battles', 2)).true;
+    expect(advanceObjective(wei, 'win-three-battles')).true;
+    expect(statuses(game, wei)).eql({ 'win-three-battles': 'complete' });
+    expect(statuses(other.game, other.wei)).eql({});
+
+    evaluateObjectives(other.wei);
+
+    // A player in no game objectives are registered in has none to find: said, and not passed over.
+    const stranger = new Player(game.rules);
+
+    expect(gameOf(stranger)).null;
+    [
+      () => evaluateObjectives(stranger),
+      () => assignObjectives(stranger, ['win-three-battles']),
+      () => advanceObjective(stranger, 'win-three-battles'),
+    ].forEach((call): void => {
+      expect(call).throw(
+        TypeError,
+        /in no game that objectives are registered/
+      );
+    });
+    // Saying neither which nor where is still asked which.
+    expect(() => (assignObjectives as any)(wei)).throw(
+      ObjectiveError,
+      /say which objectives/
+    );
+    expect(() => (assignObjectives as any)(wei, game)).throw(
+      ObjectiveError,
+      /say which objectives/
+    );
   });
 
   it('should let a plugin check at once after something happens, so founding a city ticks the same turn', async (): Promise<void> => {
@@ -913,6 +1001,55 @@ describe('an objective that ends the game', (): void => {
       'over:shu-wins',
     ]);
     expect(game.gameResult.get()!.winner()).equal(shu);
+  });
+
+  it('should still check a player waiting for a check when a rule throws meanwhile, and throw what it threw', async (): Promise<void> => {
+    const { game, shu, told, wei } = await setUp((game: Game): void =>
+      defineObjectives(
+        game,
+        {
+          id: 'wei/first',
+          condition: { type: 'year-reached', year: FIRST_YEAR },
+        },
+        {
+          id: 'shu/first',
+          condition: { type: 'year-reached', year: FIRST_YEAR },
+        }
+      )
+    );
+
+    game.rules.register(
+      new ObjectiveCompleted(
+        new Effect((playerObjective: PlayerObjective): void => {
+          if (playerObjective.objective() === 'wei/first') {
+            // Shu's check waits for Wei's to be done with, its record as it was made: and Wei's then throws.
+            assignObjectives(shu, ['shu/first']);
+
+            expect(statuses(game, shu)).eql({ 'shu/first': 'locked' });
+
+            throw new Error('a rule of a plugin’s');
+          }
+        })
+      )
+    );
+
+    expect(() => assignObjectives(wei, game, ['wei/first'])).throw(
+      'a rule of a plugin’s'
+    );
+    expect(statuses(game, shu)).eql({ 'shu/first': 'complete' });
+    expect(told.map(({ what }) => what)).eql([
+      'completed:wei/first',
+      'completed:shu/first',
+    ]);
+
+    // And the next check is let in.
+    defineObjectives(game, {
+      id: 'wei/next',
+      condition: { type: 'year-reached', year: FIRST_YEAR },
+    });
+    assignObjectives(wei, ['wei/next']);
+
+    expect(statuses(game, wei)['wei/next']).equal('complete');
   });
 
   it('should end it with no winner where it says so, and leave a game already over as it ended', async (): Promise<void> => {

@@ -3,6 +3,7 @@ import {
   assignObjectives,
   defineObjectives,
   evaluateObjectives,
+  gameOf,
   objectiveDefinitions,
   playerObjectivesOf,
   registerObjectives,
@@ -334,7 +335,7 @@ describe('saving', (): void => {
     const battles = (game: Game): void =>
         defineObjectives(game, {
           id: 'win-three-battles',
-          condition: { type: 'counted', target: 3 },
+          condition: { type: 'counted', count: 3 },
         }),
       { game, wei } = await setUp(battles);
 
@@ -356,6 +357,52 @@ describe('saving', (): void => {
     ]);
   });
 
+  it('should count towards the record of the game a player is in, from a rule two games share', async (): Promise<void> => {
+    const install = (game: Game): void => {
+        defineObjectives(game, {
+          id: 'play-three-turns',
+          condition: { type: 'counted', count: 3 },
+        });
+        // A plugin's rule, made once, with the first game: it names no game, so the player's own is found.
+        game.rules.register(
+          new TurnStart(
+            new Effect((player: Player): void => {
+              advanceObjective(player, 'play-three-turns');
+            })
+          )
+        );
+      },
+      { game, wei } = await setUp(install),
+      counted = (player: Player, of: Game): number =>
+        of
+          .extension(playerObjectives)
+          .getByPlayerAndObjective(player, 'play-three-turns')!
+          .count();
+
+    assignAll(wei, game);
+
+    const loaded = gameForLoad(game);
+
+    registerObjectives(loaded);
+    hydrate(save(game, { name: 'test', createdAt: 0 }), loaded);
+
+    const [loadedWei] = loaded.players.entries();
+
+    expect(gameOf(loadedWei) === loaded).true;
+    expect(gameOf(wei) === game).true;
+
+    loaded.rules.process(TurnStart, loadedWei);
+    loaded.rules.process(TurnStart, loadedWei);
+
+    expect(counted(loadedWei, loaded)).equal(2);
+    expect(counted(wei, game)).equal(0);
+
+    game.rules.process(TurnStart, wei);
+
+    expect(counted(loadedWei, loaded)).equal(2);
+    expect(counted(wei, game)).equal(1);
+  });
+
   it('should hand a rule the game an objective was completed in, of two that share their rules', async (): Promise<void> => {
     const install = (game: Game): void => {
         defineObjectives(game, ...STORY, {
@@ -369,13 +416,15 @@ describe('saving', (): void => {
               (
                 playerObjective: PlayerObjective,
                 definition: ObjectiveDefinition,
-                player: Player,
                 happenedIn: Game
               ): void => {
+                const player = playerObjective.player();
+
                 seen.push([definition.id, player, happenedIn]);
 
                 if (definition.id === 'story/take-ye') {
-                  assignObjectives(player, happenedIn, ['bonus']);
+                  // With no game given: the player's own is found.
+                  assignObjectives(player, ['bonus']);
                 }
               }
             )
@@ -457,13 +506,28 @@ describe('saving', (): void => {
       // One never registered for objectives: if this isn't let go either, something else holds such a game.
       plain = ((): WeakRef<Game> => new WeakRef(gameForLoad(game)))();
 
-    for (let tries = 0; tries < 10 && held.deref() !== undefined; tries++) {
-      await new Promise((resolve) => setTimeout(resolve, 0));
-      collect!();
+    // Looking at a `WeakRef` keeps what it holds until the job is over, so each look is in a job of its own, with a
+    //  collection before it. Both are waited for: one may be let go a collection after the other.
+    const gone = async (...refs: WeakRef<Game>[]): Promise<boolean> => {
+      for (let tries = 0; tries < 50; tries++) {
+        await new Promise((resolve) => setImmediate(resolve));
+        collect!();
+        await new Promise((resolve) => setImmediate(resolve));
+
+        if (refs.every((ref) => ref.deref() === undefined)) {
+          return true;
+        }
+      }
+
+      return false;
+    };
+
+    // Where even a game with no objectives isn't collected, collection can't be forced here, and nothing can be said.
+    if (!(await gone(plain))) {
+      this.skip();
     }
 
-    expect(plain.deref(), 'a game with no objectives').undefined;
-    expect(held.deref(), 'a game registered for objectives').undefined;
+    expect(await gone(held), 'a game registered for objectives is let go').true;
 
     // The game it was made from is still checked by the rule they shared.
     game.cities;
