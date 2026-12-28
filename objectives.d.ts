@@ -105,7 +105,7 @@ export declare const evaluateCondition: (
  * Checks `player`'s objectives against `game` as it stands. The start of each of their turns does this, and so does
  *  assigning one; call it yourself where waiting for the next turn would be too late. Without `game`, it is the game
  *  the player is in (`gameOf`): leave it out in a rule, which may be processed for a game other than the one it was
- *  made with.
+ *  made with. A player in no game (one defeated, whose rules may still be processed) has nothing to check.
  *
  * A check asked for while one is under way in the same game waits its turn. If one throws (a plugin's rule did),
  *  those waiting are still checked, and then what was thrown first is thrown on.
@@ -118,7 +118,7 @@ export declare const evaluateCondition: (
  *
  * A record whose objective nothing loaded here defines is left exactly as it is, and warned of once.
  */
-export declare const evaluateObjectives: (player: Player, game?: Game) => void;
+export declare const evaluateObjectives: (player: Player, given?: Game) => void;
 /** Which objectives to assign: their ids, or the `group` they are all defined with. */
 export type ObjectiveSelection =
   | string[]
@@ -138,7 +138,8 @@ export type ObjectiveSelection =
  *  before anything is assigned. A computer player can be given objectives, and they are checked as anyone's are, but
  *  it does nothing about them.
  *
- * Without `game`, it is the game the player is in (`gameOf`): leave it out in a rule.
+ * Without `game`, it is the game the player is in (`gameOf`): leave it out in a rule. A player in no game that
+ *  objectives are registered in can't be assigned any, which throws.
  */
 export declare function assignObjectives(
   player: Player,
@@ -156,7 +157,8 @@ export declare function assignObjectives(
  *  record. `by` is a whole number above nought: anything else throws.
  *
  * Leave `game` out in a rule: the player's own game is found (`gameOf`), where a game the rule was made with may be
- *  another, the one a game made to load into was made from.
+ *  another, the one a game made to load into was made from. A player in no game (one defeated, whose rules may still
+ *  be processed) has nothing counted.
  */
 export declare function advanceObjective(
   player: Player,

@@ -40,7 +40,7 @@ exports.gameOf = gameOf;
 const gameFor = (player) => {
     const game = (0, exports.gameOf)(player);
     if (game === null) {
-        throw new TypeError('This player is in no game that objectives are registered in: register the game (`registerObjectives`) and add the player to it first, or pass the game.');
+        throw new TypeError('This player is in no game that objectives are registered in, so can be assigned none: register the game (`registerObjectives`) and add the player to it first, or pass the game.');
     }
     return game;
 };
@@ -238,7 +238,7 @@ const endFor = ({ endsGame }, player, game) => {
  * Checks `player`'s objectives against `game` as it stands. The start of each of their turns does this, and so does
  *  assigning one; call it yourself where waiting for the next turn would be too late. Without `game`, it is the game
  *  the player is in (`gameOf`): leave it out in a rule, which may be processed for a game other than the one it was
- *  made with.
+ *  made with. A player in no game (one defeated, whose rules may still be processed) has nothing to check.
  *
  * A check asked for while one is under way in the same game waits its turn. If one throws (a plugin's rule did),
  *  those waiting are still checked, and then what was thrown first is thrown on.
@@ -251,7 +251,12 @@ const endFor = ({ endsGame }, player, game) => {
  *
  * A record whose objective nothing loaded here defines is left exactly as it is, and warned of once.
  */
-const evaluateObjectives = (player, game = gameFor(player)) => {
+const evaluateObjectives = (player, given) => {
+    const game = given !== null && given !== void 0 ? given : (0, exports.gameOf)(player);
+    // In no game any more (defeated, say): nothing of theirs to check.
+    if (game === null) {
+        return;
+    }
     const book = bookOf(game);
     book.waiting.add(player);
     // Asked for while a check is under way in this game, for this player or another (a rule for one objective
@@ -364,13 +369,10 @@ const checkAll = (player, game, book) => {
     } while (changed);
 };
 function assignObjectives(player, gameOrWhich, selection) {
-    // The game is left out when what stands in its place is a selection.
-    const without = selection === undefined &&
-        (Array.isArray(gameOrWhich) ||
-            typeof (gameOrWhich === null || gameOrWhich === void 0 ? void 0 : gameOrWhich.group) === 'string'), game = without
-        ? gameFor(player)
-        : (gameOrWhich !== null && gameOrWhich !== void 0 ? gameOrWhich : gameFor(player)), which = (without ? gameOrWhich : selection);
-    const book = bookOf(game), registry = game.extension(PlayerObjective_1.playerObjectives);
+    // The game is given when something follows it, or when what follows the player is a game and no selection.
+    const withGame = selection !== undefined ||
+        typeof (gameOrWhich === null || gameOrWhich === void 0 ? void 0 : gameOrWhich.extension) === 'function', which = (withGame ? selection : gameOrWhich);
+    // Before the game is looked for, so a slip in the selection is said as that.
     if (!Array.isArray(which) &&
         (typeof which !== 'object' ||
             which === null ||
@@ -379,6 +381,7 @@ function assignObjectives(player, gameOrWhich, selection) {
             'say which objectives to assign: a list of ids, or `{ group }`',
         ]);
     }
+    const game = withGame ? gameOrWhich : gameFor(player), book = bookOf(game), registry = game.extension(PlayerObjective_1.playerObjectives);
     const asked = Array.isArray(which)
         ? which
         : [...book.definitions.values()]
@@ -413,9 +416,13 @@ function assignObjectives(player, gameOrWhich, selection) {
 }
 exports.assignObjectives = assignObjectives;
 function advanceObjective(player, gameOrId, idOrBy, amount) {
-    const without = typeof gameOrId === 'string', game = without ? gameFor(player) : gameOrId, id = (without ? gameOrId : idOrBy), given = without ? idOrBy : amount, by = given === undefined ? 1 : given;
+    const without = typeof gameOrId === 'string', game = without ? (0, exports.gameOf)(player) : gameOrId, id = (without ? gameOrId : idOrBy), given = without ? idOrBy : amount, by = given === undefined ? 1 : given;
     if (typeof by !== 'number' || !Number.isInteger(by) || by <= 0) {
         throw new TypeError(`What is counted towards an objective is a whole number above nought, and not ${String(by)}.`);
+    }
+    // In no game any more (defeated, say): nothing of theirs to count towards.
+    if (game === null) {
+        return false;
     }
     const playerObjective = game
         .extension(PlayerObjective_1.playerObjectives)

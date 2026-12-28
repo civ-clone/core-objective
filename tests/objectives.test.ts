@@ -454,20 +454,30 @@ describe('counting towards an objective', (): void => {
 
     evaluateObjectives(other.wei);
 
-    // A player in no game objectives are registered in has none to find: said, and not passed over.
+    // A player in no game objectives are registered in (one defeated, say, whose rules may still be processed) has
+    //  nothing to check or count towards, and can't be assigned anything.
     const stranger = new Player(game.rules);
 
     expect(gameOf(stranger)).null;
-    [
-      () => evaluateObjectives(stranger),
-      () => assignObjectives(stranger, ['win-three-battles']),
-      () => advanceObjective(stranger, 'win-three-battles'),
-    ].forEach((call): void => {
-      expect(call).throw(
-        TypeError,
-        /in no game that objectives are registered/
-      );
-    });
+    expect(advanceObjective(stranger, 'win-three-battles')).false;
+    evaluateObjectives(stranger);
+    expect(() => assignObjectives(stranger, ['win-three-battles'])).throw(
+      TypeError,
+      /in no game that objectives are registered/
+    );
+    // A slip in what to assign is said as that, with a game or without.
+    ['story', { group: 5 }, { groups: 'story' }, null].forEach(
+      (slip: any): void => {
+        expect(() => assignObjectives(wei, slip), String(slip)).throw(
+          ObjectiveError,
+          /say which objectives/
+        );
+        expect(() => assignObjectives(wei, game, slip), String(slip)).throw(
+          ObjectiveError,
+          /say which objectives/
+        );
+      }
+    );
     // Saying neither which nor where is still asked which.
     expect(() => (assignObjectives as any)(wei)).throw(
       ObjectiveError,

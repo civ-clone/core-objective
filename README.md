@@ -112,8 +112,9 @@ A rule names no game. `assignObjectives`, `advanceObjective` and `evaluateObject
 themselves (`gameOf(player)`), and that is the form to use in a rule: a rule is made once, with the game the plugin
 loaded into, and a host that loads a save may process it for another game that shares its rules (see
 [The save format](#the-save-format)). A game the rule had kept would then be the wrong one. Each also takes the game
-after the player (`assignObjectives(player, game, …)`) for where you hold the right one, in a test say. With no game
-given, a player in no game that has objectives registered is an error.
+after the player (`assignObjectives(player, game, …)`) for where you hold the right one, in a test say. A player in no
+game that has objectives registered (one defeated, whose rules may still be processed) has nothing to check or count
+towards, and assigning them an objective throws.
 
 A step is `locked` until every objective in its `requires` is complete. If one of them fails, it stays locked: give
 the story another way on with an `ObjectiveFailed` rule that assigns something else.

@@ -92,7 +92,7 @@ const gameFor = (player: Player): Game => {
 
   if (game === null) {
     throw new TypeError(
-      'This player is in no game that objectives are registered in: register the game (`registerObjectives`) and add the player to it first, or pass the game.'
+      'This player is in no game that objectives are registered in, so can be assigned none: register the game (`registerObjectives`) and add the player to it first, or pass the game.'
     );
   }
 
@@ -410,7 +410,7 @@ const endFor = (
  * Checks `player`'s objectives against `game` as it stands. The start of each of their turns does this, and so does
  *  assigning one; call it yourself where waiting for the next turn would be too late. Without `game`, it is the game
  *  the player is in (`gameOf`): leave it out in a rule, which may be processed for a game other than the one it was
- *  made with.
+ *  made with. A player in no game (one defeated, whose rules may still be processed) has nothing to check.
  *
  * A check asked for while one is under way in the same game waits its turn. If one throws (a plugin's rule did),
  *  those waiting are still checked, and then what was thrown first is thrown on.
@@ -423,10 +423,14 @@ const endFor = (
  *
  * A record whose objective nothing loaded here defines is left exactly as it is, and warned of once.
  */
-export const evaluateObjectives = (
-  player: Player,
-  game: Game = gameFor(player)
-): void => {
+export const evaluateObjectives = (player: Player, given?: Game): void => {
+  const game = given ?? gameOf(player);
+
+  // In no game any more (defeated, say): nothing of theirs to check.
+  if (game === null) {
+    return;
+  }
+
   const book = bookOf(game);
 
   book.waiting.add(player);
@@ -603,7 +607,8 @@ export type ObjectiveSelection = string[] | { group: string };
  *  before anything is assigned. A computer player can be given objectives, and they are checked as anyone's are, but
  *  it does nothing about them.
  *
- * Without `game`, it is the game the player is in (`gameOf`): leave it out in a rule.
+ * Without `game`, it is the game the player is in (`gameOf`): leave it out in a rule. A player in no game that
+ *  objectives are registered in can't be assigned any, which throws.
  */
 export function assignObjectives(
   player: Player,
@@ -619,20 +624,14 @@ export function assignObjectives(
   gameOrWhich: Game | ObjectiveSelection,
   selection?: ObjectiveSelection
 ): PlayerObjective[] {
-  // The game is left out when what stands in its place is a selection.
-  const without =
-      selection === undefined &&
-      (Array.isArray(gameOrWhich) ||
-        typeof (gameOrWhich as { group?: unknown } | null | undefined)
-          ?.group === 'string'),
-    game = without
-      ? gameFor(player)
-      : ((gameOrWhich ?? gameFor(player)) as Game),
-    which = (without ? gameOrWhich : selection) as ObjectiveSelection;
+  // The game is given when something follows it, or when what follows the player is a game and no selection.
+  const withGame =
+      selection !== undefined ||
+      typeof (gameOrWhich as { extension?: unknown } | null | undefined)
+        ?.extension === 'function',
+    which = (withGame ? selection : gameOrWhich) as ObjectiveSelection;
 
-  const book = bookOf(game),
-    registry = game.extension(playerObjectives);
-
+  // Before the game is looked for, so a slip in the selection is said as that.
   if (
     !Array.isArray(which) &&
     (typeof which !== 'object' ||
@@ -643,6 +642,10 @@ export function assignObjectives(
       'say which objectives to assign: a list of ids, or `{ group }`',
     ]);
   }
+
+  const game = withGame ? (gameOrWhich as Game) : gameFor(player),
+    book = bookOf(game),
+    registry = game.extension(playerObjectives);
 
   const asked = Array.isArray(which)
       ? which
@@ -704,7 +707,8 @@ export function assignObjectives(
  *  record. `by` is a whole number above nought: anything else throws.
  *
  * Leave `game` out in a rule: the player's own game is found (`gameOf`), where a game the rule was made with may be
- *  another, the one a game made to load into was made from.
+ *  another, the one a game made to load into was made from. A player in no game (one defeated, whose rules may still
+ *  be processed) has nothing counted.
  */
 export function advanceObjective(
   player: Player,
@@ -724,7 +728,7 @@ export function advanceObjective(
   amount?: number
 ): boolean {
   const without = typeof gameOrId === 'string',
-    game = without ? gameFor(player) : (gameOrId as Game),
+    game = without ? gameOf(player) : (gameOrId as Game),
     id = (without ? gameOrId : idOrBy) as string,
     given: unknown = without ? idOrBy : amount,
     by = given === undefined ? 1 : given;
@@ -735,6 +739,11 @@ export function advanceObjective(
         by
       )}.`
     );
+  }
+
+  // In no game any more (defeated, say): nothing of theirs to count towards.
+  if (game === null) {
+    return false;
   }
 
   const playerObjective = game
