@@ -105,6 +105,18 @@ describe('defining', (): void => {
     });
   });
 
+  it('should refuse a definition that can’t be copied as plain data, defining none of the list', (): void => {
+    const game = new Game(),
+      holdsItself: any = { type: 'cities-owned', count: 1 };
+
+    holdsItself.self = holdsItself;
+
+    expect(() =>
+      defineObjectives(game, STORY[0], { id: 'round', condition: holdsItself })
+    ).throw(ObjectiveError, /the objective 'round' is not plain data/);
+    expect(objectiveDefinitions(game)).eql([]);
+  });
+
   it('should define none of a list with a problem in it', (): void => {
     const game = new Game();
 
@@ -583,6 +595,56 @@ describe('an objective that ends the game', (): void => {
     turn();
 
     expect(results).length(1);
+  });
+
+  it('should end it only after every rule for its completion, even when one of them assigns more', async (): Promise<void> => {
+    const { game, turn, wei } = await setUp((game: Game): void =>
+        defineObjectives(
+          game,
+          {
+            id: 'the-end',
+            condition: { type: 'year-reached', year: FIRST_YEAR + 2 },
+            endsGame: { reason: 'time-up' },
+          },
+          {
+            id: 'after',
+            condition: { type: 'year-reached', year: FIRST_YEAR },
+            requires: ['the-end'],
+          }
+        )
+      ),
+      order: string[] = [];
+
+    game.rules.register(
+      new ObjectiveCompleted(
+        new Effect((playerObjective: PlayerObjective): void => {
+          order.push(`first:${playerObjective.objective()}`);
+          assignObjectives(playerObjective.player(), game);
+          evaluateObjectives(playerObjective.player(), game);
+        })
+      ),
+      new ObjectiveCompleted(
+        new Effect((playerObjective: PlayerObjective): void => {
+          order.push(`second:${playerObjective.objective()}`);
+        })
+      ),
+      new GameOver(
+        new Effect((): void => {
+          order.push('over');
+        })
+      )
+    );
+    assignObjectives(wei, game, ['the-end']);
+    turn();
+    turn();
+
+    expect(order).eql([
+      'first:the-end',
+      'second:the-end',
+      'over',
+      'first:after',
+      'second:after',
+    ]);
   });
 
   it('should end it with no winner where it says so, and leave a game already over as it ended', async (): Promise<void> => {

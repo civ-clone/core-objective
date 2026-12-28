@@ -208,8 +208,8 @@ game.rules.register(
 );
 ```
 
-Each is processed once for each objective a player completes or fails. A rule may assign more objectives, which are
-checked at once.
+Each is processed once for each objective a player completes or fails. A rule may assign more objectives: they are
+checked as soon as every rule for this one is done.
 
 ### Checking definitions in a plugin's tests
 
@@ -243,13 +243,15 @@ Records are kept in a registry of the game's own, the extension `core-objective:
     "_target": 1,
     "_completedTurn": null,
     "_failedTurn": null,
-    "_rewardOwed": false
+    "_rewardOwed": false,
+    "_endingOwed": false
   }
 }
 ```
 
 Nothing of a definition is saved, so a plugin can change what an objective asks for, or gives, between versions, and
-a save made before follows the new definition from its next check. What is already complete or failed stays so.
+a save made before follows the new definition from its next check. What is already complete or failed stays so, and
+gains nothing from a reward or an ending its definition was given since.
 
 - A save made part way through a chain loads exactly as it was.
 - A save made in the turn an objective was completed in doesn't complete it again: its record says `complete` before
@@ -264,7 +266,8 @@ a save made before follows the new definition from its next check. What is alrea
 
 A host loads a save into a game its plugins have just loaded into, as web-renderer does. A game made with
 core-save-game's `gameForLoad(game)` shares the first game's rules: call `registerObjectives(loaded)` before
-hydrating, and it takes over the rule and the `objectives` key, with the first game's definitions and condition types.
+hydrating, and the rule and the `objectives` key they share read it for its own players, with the first game's
+definitions and condition types.
 
 Definitions, condition types and records are each game's own (`game.extension`, `game.classes`, `game.additionalData`
 and `game.rules`). Importing the package registers nothing, and a second game in the same process starts with none of

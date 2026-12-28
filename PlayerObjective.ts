@@ -14,6 +14,7 @@ import { defineExtension } from '@civ-clone/core-game/Extension';
 export class PlayerObjective extends DataObject {
   private _completedTurn: number | null = null;
   private _current: number = 0;
+  private _endingOwed: boolean = false;
   private _failedTurn: number | null = null;
   private _objective: string;
   private _player: Player;
@@ -61,6 +62,14 @@ export class PlayerObjective extends DataObject {
     return this._completedTurn ?? null;
   }
 
+  /**
+   * Whether the game it ends is still to be ended: so from its completion until its rules are done, which matters
+   *  only to a save made in between. The game is ended at that save's next check.
+   */
+  endingOwed(): boolean {
+    return this._endingOwed ?? false;
+  }
+
   /** Becomes `failed`, in `turn`, from `active`. Returns whether it did: `false` for one already over. */
   fail(turn: number): boolean {
     if (this._status !== 'active') {
@@ -90,6 +99,11 @@ export class PlayerObjective extends DataObject {
   /** How far along it was when last checked: nought of nought before its first check. */
   progress(): ObjectiveProgress {
     return { current: this._current ?? 0, target: this._target ?? 0 };
+  }
+
+  /** Notes whether the game it ends is still to be ended. */
+  setEndingOwed(owed: boolean): void {
+    this._endingOwed = owed;
   }
 
   /** Notes how far along it is, as it is checked. */

@@ -53,13 +53,16 @@ type Book = {
   gold: typeof Yield | null;
   prefix: string | undefined;
   registered: boolean;
+  // The players being checked, and those of them asked for again meanwhile.
+  checking: Set<Player>;
+  again: Set<Player>;
   warned: Set<string>;
 };
 
 const books = new WeakMap<Game, Book>(),
   // The game whose objectives a rule registry's rule checks: the last one registered with it. A game made to load
   //  into (core-save-game's `gameForLoad`) shares the rules of the game it was made from, and takes them over.
-  owners = new WeakMap<object, Game>();
+  owners = new WeakMap<object, Game[]>();
 
 // By game, and never shared: a second game in the same process starts with the built-in condition types and nothing
 //  else.
@@ -78,6 +81,8 @@ const bookOf = (game: Game): Book => {
       gold: null,
       prefix: undefined,
       registered: false,
+      checking: new Set(),
+      again: new Set(),
       warned: new Set(),
     };
 
@@ -163,15 +168,31 @@ export const defineObjectives = (
 ): void => {
   const book = bookOf(game);
 
-  assertDefinitions(
-    definitions,
-    book.conditionTypes.values(),
-    book.definitions.keys()
+  const types = [...book.conditionTypes.values()],
+    known = [...book.definitions.keys()];
+
+  assertDefinitions(definitions, types, known);
+
+  // Copies, which are all plain data: changing what was handed in afterwards changes nothing. What can't be copied
+  //  as plain data (something that holds itself, say) is refused, and the copies are what is checked and kept.
+  const copies = definitions.map(
+    (definition: ObjectiveDefinition): ObjectiveDefinition => {
+      try {
+        return JSON.parse(JSON.stringify(definition));
+      } catch (error) {
+        throw new ObjectiveError([
+          `the objective '${definition.id}' is not plain data: ${String(
+            (error as Error)?.message ?? error
+          )}`,
+        ]);
+      }
+    }
   );
 
-  // A copy, which is all plain data: changing what was handed in afterwards changes nothing that was checked.
-  definitions.forEach((definition: ObjectiveDefinition): void => {
-    book.definitions.set(definition.id, JSON.parse(JSON.stringify(definition)));
+  assertDefinitions(copies, types, known);
+
+  copies.forEach((definition: ObjectiveDefinition): void => {
+    book.definitions.set(definition.id, definition);
   });
 };
 
@@ -326,13 +347,33 @@ const endFor = (
  * A record whose objective nothing loaded here defines is left exactly as it is, and warned of once.
  */
 export const evaluateObjectives = (player: Player, game: Game): void => {
-  const book = bookOf(game),
-    registry = game.extension(playerObjectives);
+  const book = bookOf(game);
+
+  // Asked for while it is under way (a rule for one objective assigning another): the pass under way goes round
+  //  again once that rule and the rest are done, so nothing is completed, and no game ended, part way through a rule.
+  if (book.checking.has(player)) {
+    book.again.add(player);
+
+    return;
+  }
+
+  book.checking.add(player);
+
+  try {
+    checkAll(player, game, book);
+  } finally {
+    book.checking.delete(player);
+    book.again.delete(player);
+  }
+};
+
+const checkAll = (player: Player, game: Game, book: Book): void => {
+  const registry = game.extension(playerObjectives);
 
   let changed: boolean;
 
   do {
-    changed = false;
+    changed = book.again.delete(player);
 
     registry
       .getByPlayer(player)
@@ -345,8 +386,8 @@ export const evaluateObjectives = (player: Player, game: Game): void => {
         }
 
         if (status === 'complete') {
-          // What completing it left undone: a reward its player had no treasury for, and an ending that a rule's
-          //  error, or a save made from inside a rule, came before. `endGame` does nothing in a game with a result.
+          // What completing it left undone: a reward its player had no treasury for, and an ending that a save made
+          //  from inside a rule came before.
           if (definition !== undefined) {
             if (
               playerObjective.rewardOwed() &&
@@ -355,7 +396,10 @@ export const evaluateObjectives = (player: Player, game: Game): void => {
               giveReward(definition.reward, playerObjective, game);
             }
 
-            endFor(definition, player, game);
+            if (playerObjective.endingOwed()) {
+              playerObjective.setEndingOwed(false);
+              endFor(definition, player, game);
+            }
           }
 
           return;
@@ -403,10 +447,13 @@ export const evaluateObjectives = (player: Player, game: Game): void => {
             giveReward(definition.reward, playerObjective, game);
           }
 
+          playerObjective.setEndingOwed(definition.endsGame !== undefined);
+
           try {
             game.rules.process(ObjectiveCompleted, playerObjective, definition);
           } finally {
             // Whatever a rule threw, the game it should have ended is ended.
+            playerObjective.setEndingOwed(false);
             endFor(definition, player, game);
           }
 
@@ -423,7 +470,7 @@ export const evaluateObjectives = (player: Player, game: Game): void => {
           game.rules.process(ObjectiveFailed, playerObjective, definition);
         }
       });
-  } while (changed);
+  } while (changed || book.again.has(player));
 };
 
 /**
@@ -541,18 +588,23 @@ export const playerObjectivesOf = (
     });
 };
 
-// The game to read for a rule or a key registered with `game`: whichever game last took over its rules.
+// The game to read for a rule or a key registered with `game`, for `player`: the last game to register with those
+//  rules that the player is in, so a game made to load into takes its own players and leaves the first game its own.
 const ownerOf =
-  (game: Game): (() => Game) =>
-  (): Game =>
-    owners.get(game.rules) ?? game;
+  (game: Game): ((player: Player) => Game) =>
+  (player: Player): Game =>
+    [...(owners.get(game.rules) ?? [])]
+      .reverse()
+      .find((owner: Game): boolean => owner.players.includes(player)) ?? game;
 
-const additionalDataFor = (current: () => Game): AdditionalData[] => [
+const additionalDataFor = (
+  current: (player: Player) => Game
+): AdditionalData[] => [
   new AdditionalData(
     Player,
     'objectives',
     (player: Player): PlayerObjectiveData[] =>
-      playerObjectivesOf(player, current())
+      playerObjectivesOf(player, current(player))
   ),
 ];
 
@@ -574,8 +626,8 @@ export const getAdditionalData = (game: Game): AdditionalData[] =>
  *  and records are no other's.
  *
  * A game made to load into from another (core-save-game's `gameForLoad`) shares that game's rules, classes and data
- *  keys. Register it too, before hydrating: it takes over the rule and the key, which then read it and not the game
- *  it was made from, and it starts with that game's definitions, condition types and options.
+ *  keys. Register it too, before hydrating: the rule and the key then read it for its own players, and the game it
+ *  was made from for that game's, and it starts with that game's definitions, condition types and options.
  */
 export const registerObjectives = (
   game: Game,
@@ -587,8 +639,8 @@ export const registerObjectives = (
     return;
   }
 
-  const before = owners.get(game.rules),
-    from = before === undefined ? null : bookOf(before);
+  const sharing = owners.get(game.rules) ?? [],
+    from = sharing.length === 0 ? null : bookOf(sharing[sharing.length - 1]);
 
   book.registered = true;
   book.gold = gold ?? from?.gold ?? null;
@@ -605,7 +657,7 @@ export const registerObjectives = (
     }
   });
 
-  owners.set(game.rules, game);
+  owners.set(game.rules, [...sharing, game]);
 
   const current = ownerOf(game),
     ruleId = objectiveRuleIds(book.prefix).turnStart;
@@ -629,10 +681,11 @@ export const registerObjectives = (
         turnStart,
         new Criterion(
           (player: Player): boolean =>
-            current().extension(playerObjectives).getByPlayer(player).length > 0
+            current(player).extension(playerObjectives).getByPlayer(player)
+              .length > 0
         ),
         new Effect((player: Player): void =>
-          evaluateObjectives(player, current())
+          evaluateObjectives(player, current(player))
         )
       )
     );

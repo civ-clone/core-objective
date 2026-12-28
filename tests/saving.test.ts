@@ -46,6 +46,7 @@ describe('saving', (): void => {
     expect(saved(file, 'story/take-ye').state).eql({
       _completedTurn: 1,
       _current: 1,
+      _endingOwed: false,
       _failedTurn: null,
       _objective: 'story/take-ye',
       _player: { $ref: wei.id() },
@@ -262,8 +263,46 @@ describe('saving', (): void => {
       playerObjectivesOf(loadedWei, loaded).map(({ status }) => status)
     ).eql(['complete', 'active', 'locked']);
     expect(playerObjectivesOf(loadedShu, loaded)[0].status).equal('active');
-    // The game it was made from is as it was.
+    // The game it was made from is as it was, and still checked for its own players by the rule they share.
     expect(playerObjectivesOf(wei, game)[0].status).equal('active');
+
+    ye.capture(wei);
+    game.turn.increment();
+    game.rules.process(TurnStart, wei);
+
+    expect(playerObjectivesOf(wei, game)[0].status).equal('complete');
+    expect(
+      wei.toPlainObject(undefined, game.additionalData).objects[wei.id()]
+        .objectives[0].status
+    ).equal('complete');
+  });
+
+  it('should not end a game for an objective completed before its definition was given an ending', async (): Promise<void> => {
+    const before = (game: Game): void =>
+        defineObjectives(game, {
+          id: 'take-ye',
+          condition: { type: 'city-held', name: 'Ye' },
+        }),
+      after = (game: Game): void =>
+        defineObjectives(game, {
+          id: 'take-ye',
+          condition: { type: 'city-held', name: 'Ye' },
+          endsGame: { reason: 'ye-taken' },
+          reward: { gold: 100 },
+        }),
+      { city, game, turn, wei } = await setUp(before);
+
+    assignObjectives(wei, game);
+    city(wei, 1, 1, 'Ye');
+    turn();
+
+    const loaded = reload(game, after);
+
+    loaded.turn();
+    loaded.turn();
+
+    expect(loaded.game.gameResult.get()).null;
+    expect(loaded.gold(loaded.wei).value()).equal(0);
   });
 
   it('should keep, and not check, a record whose objective nothing loaded defines, warning once and never throwing', async (): Promise<void> => {

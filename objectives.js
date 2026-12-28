@@ -31,6 +31,8 @@ const bookOf = (game) => {
             gold: null,
             prefix: undefined,
             registered: false,
+            checking: new Set(),
+            again: new Set(),
             warned: new Set(),
         };
         books.set(game, book);
@@ -91,10 +93,24 @@ exports.objectiveDefinition = objectiveDefinition;
  */
 const defineObjectives = (game, ...definitions) => {
     const book = bookOf(game);
-    (0, checks_1.assertDefinitions)(definitions, book.conditionTypes.values(), book.definitions.keys());
-    // A copy, which is all plain data: changing what was handed in afterwards changes nothing that was checked.
-    definitions.forEach((definition) => {
-        book.definitions.set(definition.id, JSON.parse(JSON.stringify(definition)));
+    const types = [...book.conditionTypes.values()], known = [...book.definitions.keys()];
+    (0, checks_1.assertDefinitions)(definitions, types, known);
+    // Copies, which are all plain data: changing what was handed in afterwards changes nothing. What can't be copied
+    //  as plain data (something that holds itself, say) is refused, and the copies are what is checked and kept.
+    const copies = definitions.map((definition) => {
+        var _a;
+        try {
+            return JSON.parse(JSON.stringify(definition));
+        }
+        catch (error) {
+            throw new checks_1.ObjectiveError([
+                `the objective '${definition.id}' is not plain data: ${String((_a = error === null || error === void 0 ? void 0 : error.message) !== null && _a !== void 0 ? _a : error)}`,
+            ]);
+        }
+    });
+    (0, checks_1.assertDefinitions)(copies, types, known);
+    copies.forEach((definition) => {
+        book.definitions.set(definition.id, definition);
     });
 };
 exports.defineObjectives = defineObjectives;
@@ -179,10 +195,28 @@ const endFor = ({ endsGame }, player, game) => {
  * A record whose objective nothing loaded here defines is left exactly as it is, and warned of once.
  */
 const evaluateObjectives = (player, game) => {
-    const book = bookOf(game), registry = game.extension(PlayerObjective_1.playerObjectives);
+    const book = bookOf(game);
+    // Asked for while it is under way (a rule for one objective assigning another): the pass under way goes round
+    //  again once that rule and the rest are done, so nothing is completed, and no game ended, part way through a rule.
+    if (book.checking.has(player)) {
+        book.again.add(player);
+        return;
+    }
+    book.checking.add(player);
+    try {
+        checkAll(player, game, book);
+    }
+    finally {
+        book.checking.delete(player);
+        book.again.delete(player);
+    }
+};
+exports.evaluateObjectives = evaluateObjectives;
+const checkAll = (player, game, book) => {
+    const registry = game.extension(PlayerObjective_1.playerObjectives);
     let changed;
     do {
-        changed = false;
+        changed = book.again.delete(player);
         registry
             .getByPlayer(player)
             .forEach((playerObjective) => {
@@ -192,14 +226,17 @@ const evaluateObjectives = (player, game) => {
                 return;
             }
             if (status === 'complete') {
-                // What completing it left undone: a reward its player had no treasury for, and an ending that a rule's
-                //  error, or a save made from inside a rule, came before. `endGame` does nothing in a game with a result.
+                // What completing it left undone: a reward its player had no treasury for, and an ending that a save made
+                //  from inside a rule came before.
                 if (definition !== undefined) {
                     if (playerObjective.rewardOwed() &&
                         definition.reward !== undefined) {
                         giveReward(definition.reward, playerObjective, game);
                     }
-                    endFor(definition, player, game);
+                    if (playerObjective.endingOwed()) {
+                        playerObjective.setEndingOwed(false);
+                        endFor(definition, player, game);
+                    }
                 }
                 return;
             }
@@ -230,11 +267,13 @@ const evaluateObjectives = (player, game) => {
                     playerObjective.setRewardOwed(true);
                     giveReward(definition.reward, playerObjective, game);
                 }
+                playerObjective.setEndingOwed(definition.endsGame !== undefined);
                 try {
                     game.rules.process(ObjectiveCompleted_1.default, playerObjective, definition);
                 }
                 finally {
                     // Whatever a rule threw, the game it should have ended is ended.
+                    playerObjective.setEndingOwed(false);
                     endFor(definition, player, game);
                 }
                 return;
@@ -246,9 +285,8 @@ const evaluateObjectives = (player, game) => {
                 game.rules.process(ObjectiveFailed_1.default, playerObjective, definition);
             }
         });
-    } while (changed);
+    } while (changed || book.again.has(player));
 };
-exports.evaluateObjectives = evaluateObjectives;
 /**
  * Sets `player` the objectives `ids` (every one defined in `game`, without), with everything each requires, however
  *  indirectly, and checks them at once. One with nothing to wait for starts `active`, and the rest `locked`. Returns
@@ -314,10 +352,16 @@ const playerObjectivesOf = (player, game) => {
     });
 };
 exports.playerObjectivesOf = playerObjectivesOf;
-// The game to read for a rule or a key registered with `game`: whichever game last took over its rules.
-const ownerOf = (game) => () => { var _a; return (_a = owners.get(game.rules)) !== null && _a !== void 0 ? _a : game; };
+// The game to read for a rule or a key registered with `game`, for `player`: the last game to register with those
+//  rules that the player is in, so a game made to load into takes its own players and leaves the first game its own.
+const ownerOf = (game) => (player) => {
+    var _a, _b;
+    return (_b = [...((_a = owners.get(game.rules)) !== null && _a !== void 0 ? _a : [])]
+        .reverse()
+        .find((owner) => owner.players.includes(player))) !== null && _b !== void 0 ? _b : game;
+};
 const additionalDataFor = (current) => [
-    new AdditionalData_1.default(Player_1.default, 'objectives', (player) => (0, exports.playerObjectivesOf)(player, current())),
+    new AdditionalData_1.default(Player_1.default, 'objectives', (player) => (0, exports.playerObjectivesOf)(player, current(player))),
 ];
 /**
  * Each player's objectives as `objectives`, a key of that player's own data: `playerObjectivesOf`. A player's data
@@ -336,18 +380,18 @@ exports.getAdditionalData = getAdditionalData;
  *  and records are no other's.
  *
  * A game made to load into from another (core-save-game's `gameForLoad`) shares that game's rules, classes and data
- *  keys. Register it too, before hydrating: it takes over the rule and the key, which then read it and not the game
- *  it was made from, and it starts with that game's definitions, condition types and options.
+ *  keys. Register it too, before hydrating: the rule and the key then read it for its own players, and the game it
+ *  was made from for that game's, and it starts with that game's definitions, condition types and options.
  */
 const registerObjectives = (game, { gold, prefix, turnStart = new Low_1.default() } = {}) => {
-    var _a;
+    var _a, _b;
     const book = bookOf(game);
     if (book.registered) {
         return;
     }
-    const before = owners.get(game.rules), from = before === undefined ? null : bookOf(before);
+    const sharing = (_a = owners.get(game.rules)) !== null && _a !== void 0 ? _a : [], from = sharing.length === 0 ? null : bookOf(sharing[sharing.length - 1]);
     book.registered = true;
-    book.gold = (_a = gold !== null && gold !== void 0 ? gold : from === null || from === void 0 ? void 0 : from.gold) !== null && _a !== void 0 ? _a : null;
+    book.gold = (_b = gold !== null && gold !== void 0 ? gold : from === null || from === void 0 ? void 0 : from.gold) !== null && _b !== void 0 ? _b : null;
     book.prefix = prefix !== null && prefix !== void 0 ? prefix : from === null || from === void 0 ? void 0 : from.prefix;
     from === null || from === void 0 ? void 0 : from.conditionTypes.forEach((type, name) => {
         if (!book.conditionTypes.has(name)) {
@@ -359,7 +403,7 @@ const registerObjectives = (game, { gold, prefix, turnStart = new Low_1.default(
             book.definitions.set(id, definition);
         }
     });
-    owners.set(game.rules, game);
+    owners.set(game.rules, [...sharing, game]);
     const current = ownerOf(game), ruleId = (0, exports.objectiveRuleIds)(book.prefix).turnStart;
     if (game.classes.get('PlayerObjective') !== PlayerObjective_1.default) {
         game.classes.register(PlayerObjective_1.default);
@@ -370,7 +414,8 @@ const registerObjectives = (game, { gold, prefix, turnStart = new Low_1.default(
         game.additionalData.register(...additionalDataFor(current));
     }
     if (game.rules.getById(ruleId) === null) {
-        game.rules.register(new TurnStart_1.default(ruleId, turnStart, new Criterion_1.default((player) => current().extension(PlayerObjective_1.playerObjectives).getByPlayer(player).length > 0), new Effect_1.default((player) => (0, exports.evaluateObjectives)(player, current()))));
+        game.rules.register(new TurnStart_1.default(ruleId, turnStart, new Criterion_1.default((player) => current(player).extension(PlayerObjective_1.playerObjectives).getByPlayer(player)
+            .length > 0), new Effect_1.default((player) => (0, exports.evaluateObjectives)(player, current(player)))));
     }
 };
 exports.registerObjectives = registerObjectives;

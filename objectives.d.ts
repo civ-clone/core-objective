@@ -147,8 +147,8 @@ export declare const getAdditionalData: (game: Game) => AdditionalData[];
  *  and records are no other's.
  *
  * A game made to load into from another (core-save-game's `gameForLoad`) shares that game's rules, classes and data
- *  keys. Register it too, before hydrating: it takes over the rule and the key, which then read it and not the game
- *  it was made from, and it starts with that game's definitions, condition types and options.
+ *  keys. Register it too, before hydrating: the rule and the key then read it for its own players, and the game it
+ *  was made from for that game's, and it starts with that game's definitions, condition types and options.
  */
 export declare const registerObjectives: (
   game: Game,

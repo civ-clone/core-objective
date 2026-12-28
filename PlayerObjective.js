@@ -16,6 +16,7 @@ class PlayerObjective extends DataObject_1.DataObject {
         super();
         this._completedTurn = null;
         this._current = 0;
+        this._endingOwed = false;
         this._failedTurn = null;
         this._rewardOwed = false;
         this._status = 'locked';
@@ -44,6 +45,14 @@ class PlayerObjective extends DataObject_1.DataObject {
         var _a;
         return (_a = this._completedTurn) !== null && _a !== void 0 ? _a : null;
     }
+    /**
+     * Whether the game it ends is still to be ended: so from its completion until its rules are done, which matters
+     *  only to a save made in between. The game is ended at that save's next check.
+     */
+    endingOwed() {
+        var _a;
+        return (_a = this._endingOwed) !== null && _a !== void 0 ? _a : false;
+    }
     /** Becomes `failed`, in `turn`, from `active`. Returns whether it did: `false` for one already over. */
     fail(turn) {
         if (this._status !== 'active') {
@@ -69,6 +78,10 @@ class PlayerObjective extends DataObject_1.DataObject {
     progress() {
         var _a, _b;
         return { current: (_a = this._current) !== null && _a !== void 0 ? _a : 0, target: (_b = this._target) !== null && _b !== void 0 ? _b : 0 };
+    }
+    /** Notes whether the game it ends is still to be ended. */
+    setEndingOwed(owed) {
+        this._endingOwed = owed;
     }
     /** Notes how far along it is, as it is checked. */
     setProgress({ current, target }) {
