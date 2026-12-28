@@ -7,7 +7,7 @@ import {
   playerObjectivesOf,
   registerConditionType,
 } from '../objectives';
-import setUp, { assignAll, STORY, warnings } from './lib/setUp';
+import setUp, { CITY_AT, assignAll, STORY, warnings } from './lib/setUp';
 import CONDITION_TYPES from '../conditions';
 import Game from '@civ-clone/core-game/Game';
 import { playerObjectives } from '../PlayerObjective';
@@ -35,7 +35,8 @@ describe('two games in one process', (): void => {
     const second = await setUp();
 
     expect(objectiveDefinitions(second.game)).eql([]);
-    expect(conditionTypes(second.game)).eql([...CONDITION_TYPES]);
+    // The built-in ones, and the one every game of these tests is given.
+    expect(conditionTypes(second.game)).eql([...CONDITION_TYPES, CITY_AT]);
     expect(second.game.extension(playerObjectives).entries()).eql([]);
     expect(second.game.extension(playerObjectives)).not.equal(
       first.game.extension(playerObjectives)
@@ -57,7 +58,7 @@ describe('two games in one process', (): void => {
     // The same ids, asking for something else: each game goes by its own.
     defineObjectives(second.game, {
       id: 'story/take-ye',
-      condition: { type: 'city-held', at: { x: 7, y: 7 } },
+      condition: { type: 'test:city-at', at: { x: 7, y: 7 } },
     });
     assignAll(second.wei, second.game);
     second.city(second.wei, 1, 1, 'Ye');

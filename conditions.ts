@@ -16,6 +16,11 @@ export type ConditionContext = {
    *  its own, with no objective.
    */
   count(): number;
+  /**
+   * Warns of something wrong with a condition that its check couldn't have known (a city that isn't in the game),
+   *  once a game for each `key`.
+   */
+  warn(key: string, message: string): void;
   /** The treasury the player's gold is in (`registerObjectives`' `gold`), or `null` when they have none. */
   treasury(): PlayerTreasury | null;
 };
@@ -93,9 +98,6 @@ const isCount = (value: unknown): value is number =>
 const isText = (value: unknown): value is string =>
   typeof value === 'string' && value.trim() !== '';
 
-const isPosition = (value: unknown): value is { x: number; y: number } =>
-  isObject(value) && Number.isInteger(value.x) && Number.isInteger(value.y);
-
 const needsCount = (condition: ObjectiveCondition): string[] =>
   isCount(condition.count)
     ? []
@@ -108,6 +110,35 @@ const met = (is: boolean): ObjectiveProgress => ({
 
 const isMet = ({ current, target }: ObjectiveProgress): boolean =>
   current >= target;
+
+/**
+ * The city in `game` with the id `id`, standing or destroyed, or `null`. Looked for in `game`'s own cities: a game
+ *  made to load into holds its own cities, under the ids the game it was saved from had.
+ */
+export const cityById = (game: Game, id: unknown): City | null =>
+  typeof id !== 'string'
+    ? null
+    : game.cities.entries().find((city: City): boolean => city.id() === id) ??
+      null;
+
+/**
+ * The id of the city on the tile at `x`, `y`, for a `city-held` condition, or `null` when none was ever founded there:
+ *  for a scenario, which places its cities by position, to name them once they are placed.
+ *
+ * It is the first city founded on the tile, standing or destroyed, and so the same answer after that city has been
+ *  destroyed and another founded where it stood, and the same again in a game loaded from a save: definitions aren't
+ *  saved, so a plugin asks again as it defines its objectives in the loaded game.
+ */
+export const cityIdAt = (
+  game: Game,
+  { x, y }: { x: number; y: number }
+): string | null =>
+  game.cities
+    .entries()
+    .find(
+      (city: City): boolean => city.tile().x() === x && city.tile().y() === y
+    )
+    ?.id() ?? null;
 
 const citiesOf = ({ game, player }: ConditionContext): City[] =>
   game.cities
@@ -154,7 +185,7 @@ const progressOfEach = (
  * | `type` | Parameters | Met when the player… |
  * | - | - | - |
  * | `cities-owned` | `count` | has that many cities |
- * | `city-held` | `at: { x, y }` | has the city on that tile |
+ * | `city-held` | `city` (a city's id), `orDestroyed` (optional) | holds that city, or with `orDestroyed`, holds it or it has been destroyed |
  * | `tiles-seen` | `count` | has seen that many tiles |
  * | `advance-known` | `advance` (a class name) | has discovered it |
  * | `players-met` | `count`, or `civilization` (a class name) | has met that many other players, or that one |
@@ -177,20 +208,36 @@ export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
   },
   {
     name: 'city-held',
-    // By its tile and never its name: a city can be renamed, by whoever holds it, to anything.
-    parameters: ['at'],
-    check: ({ at }) =>
-      isPosition(at)
+    // The city itself, by its id, and neither its name nor its tile: a city can be renamed to anything by whoever
+    //  holds it, and once it is destroyed another can be founded where it stood, under its name even.
+    parameters: ['city', 'orDestroyed'],
+    check: ({ city, orDestroyed }) => [
+      ...(isText(city) ? [] : ["needs `city`, the city's id (`cityIdAt`)"]),
+      ...(orDestroyed === undefined || typeof orDestroyed === 'boolean'
         ? []
-        : ["needs `at`, the city's tile: `x` and `y`, each a whole number"],
-    evaluate: ({ at }, context) =>
-      met(
-        isPosition(at) &&
-          citiesOf(context).some(
-            (city: City): boolean =>
-              city.tile().x() === at.x && city.tile().y() === at.y
-          )
-      ),
+        : ['has an `orDestroyed` that is neither true nor false']),
+    ],
+    evaluate: ({ city: id, orDestroyed }, context) => {
+      const city = cityById(context.game, id);
+
+      if (city === null) {
+        context.warn(
+          `city:${String(id)}`,
+          `no city in this game has the id '${String(
+            id
+          )}', so a \`city-held\` condition that names it is never met.`
+        );
+
+        return met(false);
+      }
+
+      // Asked of the city, and before whose it is: a destroyed city still says who held it last.
+      if (city.destroyed()) {
+        return met(orDestroyed === true);
+      }
+
+      return met(city.player() === context.player);
+    },
   },
   {
     name: 'tiles-seen',

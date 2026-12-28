@@ -3,8 +3,10 @@ import {
   ObjectiveOptions,
   assignObjectives,
   objectiveDefinitions,
+  registerConditionType,
   registerObjectives,
 } from '../../objectives';
+import { ObjectiveConditionType } from '../../conditions';
 import Advance from '@civ-clone/core-science/Advance';
 import City from '@civ-clone/core-city/City';
 import CityCreated from '@civ-clone/core-city/Rules/Created';
@@ -111,6 +113,8 @@ export const newGame = (
     registerObjectives(game, options);
   }
 
+  registerConditionType(game, CITY_AT);
+
   install(game);
 
   game.engine.registerPlugins({ '@civ-clone/core-objective': 'test' });
@@ -200,6 +204,26 @@ export const handles = (game: Game) => {
 };
 
 /**
+ * A condition type of the tests' own, met while the player has a city on the tile `at`, whichever city it is: for
+ *  the many tests that only want something in the game's state to change.
+ */
+export const CITY_AT: ObjectiveConditionType = {
+  name: 'test:city-at',
+  parameters: ['at'],
+  evaluate: ({ at }, { game, player }) => {
+    const { x, y } = at as { x: number; y: number },
+      held = game.cities
+        .getByPlayer(player)
+        .some(
+          (city: City): boolean =>
+            city.tile().x() === x && city.tile().y() === y
+        );
+
+    return { current: held ? 1 : 0, target: 1 };
+  },
+};
+
+/**
  * A game of three players (Wei, Shu and Wu) on an 8 by 8 world of meadows, with objectives registered and `install`
  *  applied, as `newGame`.
  */
@@ -280,7 +304,7 @@ export const STORY: ObjectiveDefinition[] = [
   {
     id: 'story/take-ye',
     group: 'story',
-    condition: { type: 'city-held', at: { x: 1, y: 1 } },
+    condition: { type: 'test:city-at', at: { x: 1, y: 1 } },
     reward: { gold: 100 },
   },
   {

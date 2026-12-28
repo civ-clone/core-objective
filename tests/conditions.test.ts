@@ -1,7 +1,9 @@
 import {
+  assignObjectives,
   conditionTypes,
   defineObjectives,
   evaluateCondition,
+  playerObjectivesOf,
   registerConditionType,
   registerObjectives,
 } from '../objectives';
@@ -16,8 +18,13 @@ import setUp, {
   Writing,
   warnings,
 } from './lib/setUp';
-import CONDITION_TYPES, { ObjectiveConditionType } from '../conditions';
+import CONDITION_TYPES, {
+  ObjectiveConditionType,
+  cityById,
+  cityIdAt,
+} from '../conditions';
 import Game from '@civ-clone/core-game/Game';
+import { ObjectiveCondition } from '../ObjectiveDefinition';
 import Player from '@civ-clone/core-player/Player';
 import PlayerTreasury from '@civ-clone/core-treasury/PlayerTreasury';
 import { expect } from 'chai';
@@ -64,34 +71,106 @@ describe('the condition types', (): void => {
     expect(evaluateCondition(condition, wei, game).current).equal(1);
   });
 
-  it('should find a city by its tile, whatever it is called, for `city-held`', async (): Promise<void> => {
-    const { city, game, shu, wei } = await setUp(),
-      placed = { type: 'city-held', at: { x: 4, y: 2 } };
+  it('should ask whether the player holds that very city, by its id, whatever it is called, for `city-held`', async (): Promise<void> => {
+    const { city, game, shu, wei, wu } = await setUp(),
+      ye = city(shu, 4, 2, 'Ye'),
+      elsewhere = city(wei, 6, 6, 'Luoyang'),
+      held = { type: 'city-held', city: ye.id() },
+      read = (player: Player): number =>
+        evaluateCondition(held, player, game).current;
 
-    expect(evaluateCondition(placed, wei, game)).eql({ current: 0, target: 1 });
-
-    const ye = city(shu, 4, 2, 'Ye'),
-      elsewhere = city(wei, 6, 6, 'Luoyang');
-
-    expect(evaluateCondition(placed, wei, game).current).equal(0);
-    expect(evaluateCondition(placed, shu, game).current).equal(1);
+    expect(cityIdAt(game, { x: 4, y: 2 })).equal(ye.id());
+    expect(cityIdAt(game, { x: 0, y: 7 })).null;
+    expect(cityById(game, ye.id()) === ye).true;
+    expect(evaluateCondition(held, shu, game)).eql({ current: 1, target: 1 });
+    expect(read(wei)).equal(0);
 
     // Calling another city by its name gets nobody anywhere, and nor does renaming it away.
     elsewhere.setName('Ye');
     ye.setName('Nowhere');
 
-    expect(evaluateCondition(placed, wei, game).current).equal(0);
-    expect(evaluateCondition(placed, shu, game).current).equal(1);
+    expect([read(wei), read(shu)]).eql([0, 1]);
 
-    // Taken, it is the taker's, and no longer the loser's.
+    // Taken by a third player, it is theirs: not the loser's, and not the one's who wanted it.
+    ye.capture(wu);
+
+    expect([read(wei), read(shu), read(wu)]).eql([0, 0, 1]);
+
     ye.capture(wei);
 
-    expect(evaluateCondition(placed, wei, game)).eql({ current: 1, target: 1 });
-    expect(evaluateCondition(placed, shu, game).current).equal(0);
+    expect([read(wei), read(shu), read(wu)]).eql([1, 0, 0]);
+  });
 
-    ye.destroy(null);
+  it('should not be met by a city that has been destroyed, nor by another founded where it stood, for `city-held`', async (): Promise<void> => {
+    const { city, game, shu, wei } = await setUp(),
+      ye = city(shu, 4, 2, 'Ye'),
+      held = { type: 'city-held', city: ye.id() },
+      heldOrGone = { ...held, orDestroyed: true },
+      read = (condition: ObjectiveCondition, player: Player): number =>
+        evaluateCondition(condition, player, game).current;
 
-    expect(evaluateCondition(placed, wei, game).current).equal(0);
+    // Standing, and someone else's: `orDestroyed` changes nothing yet.
+    expect([read(held, wei), read(heldOrGone, wei)]).eql([0, 0]);
+    expect([read(held, shu), read(heldOrGone, shu)]).eql([1, 1]);
+
+    ye.destroy(wei);
+
+    // Gone: nobody holds it, its last holder included, and that is enough only where the condition says so.
+    expect(ye.player() === shu).true;
+    expect([read(held, wei), read(held, shu)]).eql([0, 0]);
+    expect([read(heldOrGone, wei), read(heldOrGone, shu)]).eql([1, 1]);
+
+    // Another city on the same tile, under the same name, and the player's own: a different city.
+    const again = city(wei, 4, 2, 'Ye');
+
+    expect(again.id()).not.equal(ye.id());
+    expect(game.cities.getByTile(again.tile()) === again).true;
+    // The tile's first city is still the one it names.
+    expect(cityIdAt(game, { x: 4, y: 2 })).equal(ye.id());
+    expect([read(held, wei), read(held, shu)]).eql([0, 0]);
+    // Met by the destruction, it stays met, whatever becomes of the tile.
+    expect([read(heldOrGone, wei), read(heldOrGone, shu)]).eql([1, 1]);
+
+    again.capture(shu);
+
+    expect([read(held, wei), read(held, shu)]).eql([0, 0]);
+    expect(read({ type: 'city-held', city: again.id() }, shu)).equal(1);
+  });
+
+  it('should read a `city-held` whose id is no city’s as not met, warning once for each id and never throwing', async (): Promise<void> => {
+    const { city, game, turn, wei } = await setUp((game: Game): void =>
+      defineObjectives(game, {
+        id: 'take-nowhere',
+        condition: {
+          type: 'any-of',
+          conditions: [
+            { type: 'city-held', city: 'City-nowhere' },
+            { type: 'city-held', city: 'City-nowhere', orDestroyed: true },
+          ],
+        },
+      })
+    );
+
+    city(wei, 1, 1, 'Ye');
+
+    const warned = warnings((): void => {
+      assignObjectives(wei, game, ['take-nowhere']);
+      turn();
+      turn();
+      // What a client is sent says nothing more of it.
+      expect(playerObjectivesOf(wei, game)[0].progress).eql({
+        current: 0,
+        target: 1,
+      });
+      expect(
+        evaluateCondition({ type: 'city-held', city: 'City-other' }, wei, game)
+      ).eql({ current: 0, target: 1 });
+      evaluateCondition({ type: 'city-held', city: 'City-other' }, wei, game);
+    });
+
+    expect(warned).length(2);
+    expect(warned[0]).match(/no city in this game has the id 'City-nowhere'/);
+    expect(warned[1]).match(/no city in this game has the id 'City-other'/);
   });
 
   it('should count the tiles a player has seen, for `tiles-seen`', async (): Promise<void> => {
@@ -253,7 +332,7 @@ describe('the condition types', (): void => {
           type: 'any-of',
           conditions: [
             { type: 'gold-held', count: 1000 },
-            { type: 'city-held', at: { x: 5, y: 5 } },
+            { type: 'test:city-at', at: { x: 5, y: 5 } },
           ],
         },
       ],
@@ -275,8 +354,9 @@ describe('the condition types', (): void => {
   });
 
   it('should read a player with no world, research, treasury or civilization as having nothing, without throwing', async (): Promise<void> => {
-    const { game } = await setUp(),
-      nobody = new Player(game.rules);
+    const { city, game, shu } = await setUp(),
+      nobody = new Player(game.rules),
+      ye = city(shu, 1, 1, 'Ye');
 
     expect(
       warnings((): void => {
@@ -285,7 +365,7 @@ describe('the condition types', (): void => {
             {
               type: name,
               count: 1,
-              at: { x: 0, y: 0 },
+              city: ye.id(),
               target: 1,
               advance: 'Writing',
               unit: 'Junk',

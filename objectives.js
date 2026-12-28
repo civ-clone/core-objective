@@ -198,6 +198,7 @@ const evaluateCondition = (condition, player, game, { playerObjective = null } =
         count: () => { var _a; return (_a = playerObjective === null || playerObjective === void 0 ? void 0 : playerObjective.count()) !== null && _a !== void 0 ? _a : 0; },
         evaluate: (nested) => (0, exports.evaluateCondition)(nested, player, game, { playerObjective }),
         treasury: () => (0, exports.goldTreasuryOf)(player, game),
+        warn: (key, message) => warnOnce(game, `condition:${type.name}:${key}`, message),
     };
     try {
         const { current, target } = type.evaluate(condition, context);
@@ -435,6 +436,20 @@ function advanceObjective(player, gameOrId, idOrBy, amount) {
     return true;
 }
 exports.advanceObjective = advanceObjective;
+// A copy of `condition` for a client, saying what a page can't find for itself: the name of the city a `city-held`
+//  condition is about, as it is called now (its last name, once destroyed), or `null` where no such city is in the
+//  game. Its name and nothing else of it: the player may never have seen the city. Conditions held by it likewise.
+const described = (condition, game) => {
+    var _a, _b;
+    const copy = JSON.parse(JSON.stringify(condition));
+    if (copy.type === 'city-held') {
+        copy.name = (_b = (_a = (0, conditions_1.cityById)(game, copy.city)) === null || _a === void 0 ? void 0 : _a.name()) !== null && _b !== void 0 ? _b : null;
+    }
+    if (Array.isArray(copy.conditions)) {
+        copy.conditions = copy.conditions.map((nested) => described(nested, game));
+    }
+    return copy;
+};
 /**
  * `player`'s objectives as their client is sent them, in the order they were assigned. Read from the records and the
  *  definitions, and never from the game, so it is quick however often it is asked: the progress is the last check's.
@@ -456,7 +471,7 @@ const playerObjectivesOf = (player, game) => {
                 id: definition.id,
                 group: (_a = definition.group) !== null && _a !== void 0 ? _a : null,
                 status: playerObjective.status(),
-                condition: JSON.parse(JSON.stringify(definition.condition)),
+                condition: described(definition.condition, game),
                 progress: playerObjective.progress(),
                 requires: [...((_b = definition.requires) !== null && _b !== void 0 ? _b : [])],
                 reward: definition.reward === undefined ? null : { ...definition.reward },

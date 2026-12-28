@@ -178,7 +178,11 @@ export type PlayerObjectiveData = {
   /** The group it was defined with, or `null`. */
   group: string | null;
   status: ObjectiveStatus;
-  /** What completes it, as it was defined: its type and parameters, for a page to say "30 tiles" from. */
+  /**
+   * What completes it, as it was defined: its type and parameters, for a page to say "30 tiles" from. A `city-held`
+   *  condition, on its own or held by another, has a `name` besides: what its city is called now (what it was last
+   *  called, once destroyed), or `null` when no such city is in the game.
+   */
   condition: ObjectiveCondition;
   /** How far along it was when last checked: nought of nought for one that is `locked`. */
   progress: ObjectiveProgress;

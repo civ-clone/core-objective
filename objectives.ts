@@ -5,6 +5,7 @@ import {
 } from './checks';
 import CONDITION_TYPES, {
   ConditionContext,
+  cityById,
   ObjectiveConditionType,
 } from './conditions';
 import {
@@ -329,6 +330,8 @@ export const evaluateCondition = (
     evaluate: (nested: ObjectiveCondition): ObjectiveProgress =>
       evaluateCondition(nested, player, game, { playerObjective }),
     treasury: (): PlayerTreasury | null => goldTreasuryOf(player, game),
+    warn: (key: string, message: string): void =>
+      warnOnce(game, `condition:${type.name}:${key}`, message),
   };
 
   try {
@@ -760,6 +763,25 @@ export function advanceObjective(
   return true;
 }
 
+// A copy of `condition` for a client, saying what a page can't find for itself: the name of the city a `city-held`
+//  condition is about, as it is called now (its last name, once destroyed), or `null` where no such city is in the
+//  game. Its name and nothing else of it: the player may never have seen the city. Conditions held by it likewise.
+const described = (condition: ObjectiveCondition, game: Game): any => {
+  const copy = JSON.parse(JSON.stringify(condition));
+
+  if (copy.type === 'city-held') {
+    copy.name = cityById(game, copy.city)?.name() ?? null;
+  }
+
+  if (Array.isArray(copy.conditions)) {
+    copy.conditions = copy.conditions.map((nested: ObjectiveCondition): any =>
+      described(nested, game)
+    );
+  }
+
+  return copy;
+};
+
 /** One of a player's objectives, as their client is sent it: plain data, enough to draw a list with no rules. */
 export type PlayerObjectiveData = {
   /** The definition's id, which a UI package words it by. */
@@ -767,7 +789,11 @@ export type PlayerObjectiveData = {
   /** The group it was defined with, or `null`. */
   group: string | null;
   status: ObjectiveStatus;
-  /** What completes it, as it was defined: its type and parameters, for a page to say "30 tiles" from. */
+  /**
+   * What completes it, as it was defined: its type and parameters, for a page to say "30 tiles" from. A `city-held`
+   *  condition, on its own or held by another, has a `name` besides: what its city is called now (what it was last
+   *  called, once destroyed), or `null` when no such city is in the game.
+   */
   condition: ObjectiveCondition;
   /** How far along it was when last checked: nought of nought for one that is `locked`. */
   progress: ObjectiveProgress;
@@ -809,7 +835,7 @@ export const playerObjectivesOf = (
           id: definition.id,
           group: definition.group ?? null,
           status: playerObjective.status(),
-          condition: JSON.parse(JSON.stringify(definition.condition)),
+          condition: described(definition.condition, game),
           progress: playerObjective.progress(),
           requires: [...(definition.requires ?? [])],
           reward:

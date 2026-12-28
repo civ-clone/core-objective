@@ -36,6 +36,7 @@ the next step open.
 import {
   ObjectiveDefinition,
   assignObjectives,
+  cityIdAt,
   defineObjectives,
   registerObjectives,
 } from '@civ-clone/core-objective';
@@ -45,22 +46,29 @@ import { Gold } from '@civ-clone/civ1-treasury/Yields';
 import Seated from '@civ-clone/civ1-player/Rules/Seated';
 import { Wei } from './Civilizations';
 
-// Cities by their tiles on the scenario's map: a city can be renamed, by whoever holds it, to anything.
+// Where the scenario places its cities. An objective names a city by its id, which `cityIdAt` gives once the city
+//  is there: neither by its name, which whoever holds it can change, nor by its tile, where another city can be
+//  founded once it is destroyed.
 const YE = { x: 41, y: 12 },
   JIANYE = { x: 52, y: 27 },
   CHENGDU = { x: 18, y: 30 };
 
-export const WEI: ObjectiveDefinition[] = [
+export const weiStory = (game: Game): ObjectiveDefinition[] => [
   {
     id: 'three-kingdoms:wei/take-ye',
     group: 'three-kingdoms:wei',
-    condition: { type: 'city-held', at: YE },
+    condition: { type: 'city-held', city: cityIdAt(game, YE)! },
     reward: { gold: 150 },
   },
   {
     id: 'three-kingdoms:wei/cross-the-river',
     group: 'three-kingdoms:wei',
-    condition: { type: 'city-held', at: JIANYE },
+    // Held, or burnt to the ground.
+    condition: {
+      type: 'city-held',
+      city: cityIdAt(game, JIANYE)!,
+      orDestroyed: true,
+    },
     // Locked until Ye is held.
     requires: ['three-kingdoms:wei/take-ye'],
     // The fleet burns at the Red Cliffs.
@@ -72,7 +80,7 @@ export const WEI: ObjectiveDefinition[] = [
     condition: {
       type: 'all-of',
       conditions: [
-        { type: 'city-held', at: CHENGDU },
+        { type: 'city-held', city: cityIdAt(game, CHENGDU)! },
         { type: 'cities-owned', count: 12 },
       ],
     },
@@ -81,27 +89,40 @@ export const WEI: ObjectiveDefinition[] = [
   },
 ];
 
+// Once the cities are in the game: after the scenario has placed them in a new game, and after a save has been
+//  loaded into one. A bad definition throws here.
+export const defineStory = (game: Game): void =>
+  defineObjectives(game, ...weiStory(game));
+
 export const registerStory = (game: Game): void => {
   // Once a game, whichever plugin gets there first: which treasury is gold is the rule set's to say.
   registerObjectives(game, { gold: Gold });
-  // As the plugin loads, on a new game and on a load alike. A bad definition throws here.
-  defineObjectives(game, ...WEI);
 
-  // Once everyone is seated, in a new game. A loaded game has its records already, from the save.
+  // Once everyone is seated and the opening is placed, in a new game. A loaded game has its records already, from
+  //  the save, and wants only `defineStory` again.
   game.rules.register(
     new Seated(
       'three-kingdoms:players/seated/objectives',
-      new Effect((world, players) =>
+      new Effect((world, players) => {
+        defineStory(game);
+
         players
           .filter((player) => player.civilization() instanceof Wei)
           .forEach((player) =>
             assignObjectives(player, { group: 'three-kingdoms:wei' })
-          )
-      )
+          );
+      })
     )
   );
 };
 ```
+
+Objectives that name no city can be defined as the plugin loads, on a new game and on a load alike. Ones that do
+wait for their cities, as above, because a city's id is only known once the city is in the game, and is not the same
+from one new game to the next. Definitions aren't saved, so in a loaded game the plugin defines them again, after the
+save is loaded: `cityIdAt` gives the id of the first city ever founded on the tile, standing or destroyed, which is
+the city the scenario placed there, with the id it has always had. Until then the loaded records are kept as they
+are and not checked.
 
 `assignObjectives(player, { group })` sets the player every objective defined with that `group`, and
 `assignObjectives(player, ['three-kingdoms:wei/unite-the-realm'])` the ones listed. Either way everything they
@@ -171,7 +192,7 @@ so changing a definition afterwards changes nothing.
 | `type` | Parameters | Met when the player… |
 | - | - | - |
 | `cities-owned` | `count` | has that many cities |
-| `city-held` | `at: { x, y }` | has the city on that tile. By its tile and never its name: anyone can rename a city |
+| `city-held` | `city` (the city's id: `cityIdAt`), `orDestroyed` (optional) | holds that very city. With `orDestroyed: true`, holds it or it has been destroyed, by anyone. Never met by another city founded where it stood, whatever that one is called. An id that is no city's in the game is not met, and warned of once |
 | `tiles-seen` | `count` | has seen that many tiles |
 | `advance-known` | `advance` | has discovered it |
 | `players-met` | `count`, or `civilization` | has met that many other players, or the player of that civilization |
@@ -220,7 +241,8 @@ types go in as a list. With `parameters`, a condition with any other key is refu
 built-in types' are. `evaluate` reads the game and changes nothing. It may be called before
 the player has a world, research or a treasury, so read anything missing as nought. One that throws is read as not met,
 and warned of once. `context.evaluate(condition)` reads another condition, for a type made of others,
-`context.treasury()` is the player's gold, and `context.count()` what has been counted towards the objective.
+`context.treasury()` is the player's gold, `context.count()` what has been counted towards the objective, and
+`context.warn(key, message)` warns once a game for each key, of something only the game could show to be wrong.
 
 ### Reacting to one
 
@@ -365,7 +387,12 @@ type PlayerObjectiveData = {
 };
 ```
 
-It is read from the records and never works anything out, so it is cheap however often a host asks. A player's data
+A `city-held` condition, on its own or inside an `all-of` or `any-of`, has a `name` besides what it was defined
+with: what its city is called at that moment, or was last called if it has been destroyed, or `null` if no such city
+is in the game. So a page can say "Hold Ye" of a city the player has never seen. It is the city's name and nothing
+else of it.
+
+Apart from that name, it is read from the records and never works anything out, so it is cheap however often a host asks. A player's data
 holds their own objectives and nobody else's. Who is sent a player's data in full is the host's to say: web-renderer
 sends other players as stand-ins with none of it, and sends a player a key of their own again when it changes if a UI
 package names it (`playerKeys: ['objectives']`).
@@ -392,6 +419,7 @@ Locked objectives are sent too, so a page can show what is to come or hide it.
 | `ObjectiveCompleted`, `ObjectiveFailed` | The rules processed as an objective is completed or failed, with the record, its definition and the game |
 | `playerObjectivesOf(player, game)`, `PlayerObjectiveData`, `getAdditionalData(game)` | What a client is sent, and the `AdditionalData` that sends it |
 | `checkDefinitions(definitions, types?, known?)`, `assertDefinitions(…)`, `checkCondition(condition, what, types?)`, `ObjectiveError` | What is wrong with some definitions, with no game needed |
+| `cityIdAt(game, { x, y })`, `cityById(game, id)` | The id of the first city founded on a tile, standing or destroyed, or `null`: what a `city-held` condition names. And the city of an id, or `null` |
 | `goldTreasuryOf(player, game)`, `isA(value, name)` | The treasury gold is read from and paid into, and whether something's class goes by a name: for condition types |
 
 ## Development

@@ -4,9 +4,10 @@ import {
   defineObjectives,
   getAdditionalData,
   objectiveDefinition,
+  objectiveDefinitions,
   playerObjectivesOf,
 } from '../objectives';
-import setUp, { assignAll, STORY } from './lib/setUp';
+import setUp, { assignAll, STORY, warnings } from './lib/setUp';
 import Game from '@civ-clone/core-game/Game';
 import Player from '@civ-clone/core-player/Player';
 import { expect } from 'chai';
@@ -31,7 +32,7 @@ describe('what a client is sent', (): void => {
         id: 'story/take-ye',
         group: 'story',
         status: 'complete',
-        condition: { type: 'city-held', at: { x: 1, y: 1 } },
+        condition: { type: 'test:city-at', at: { x: 1, y: 1 } },
         progress: { current: 1, target: 1 },
         requires: [],
         reward: { gold: 100 },
@@ -139,6 +140,69 @@ describe('what a client is sent', (): void => {
     expect(playerObjectivesOf(wei, game)[1].condition).eql({
       type: 'cities-owned',
       count: 3,
+    });
+  });
+
+  it('should say what the city of a `city-held` condition is called now, and nothing else of it, wherever the condition is held', async (): Promise<void> => {
+    const { city, game, shu, turn, wei } = await setUp(),
+      ye = city(shu, 1, 1, 'Ye'),
+      xu = city(shu, 3, 3, 'Xu'),
+      conditions = [
+        { type: 'city-held', city: xu.id(), orDestroyed: true },
+        {
+          type: 'any-of',
+          conditions: [
+            { type: 'city-held', city: 'City-nowhere' },
+            { type: 'gold-held', count: 5 },
+          ],
+        },
+      ],
+      sentConditions = () =>
+        objectivesIn(game, wei).map(({ condition }) => condition);
+
+    defineObjectives(
+      game,
+      { id: 'hold-ye', condition: { type: 'city-held', city: ye.id() } },
+      { id: 'the-rest', condition: { type: 'all-of', conditions } }
+    );
+
+    warnings((): void => {
+      assignAll(wei, game);
+    });
+
+    expect(sentConditions()).eql([
+      { type: 'city-held', city: ye.id(), name: 'Ye' },
+      {
+        type: 'all-of',
+        conditions: [
+          { type: 'city-held', city: xu.id(), orDestroyed: true, name: 'Xu' },
+          {
+            type: 'any-of',
+            conditions: [
+              // No such city: no name to give.
+              { type: 'city-held', city: 'City-nowhere', name: null },
+              { type: 'gold-held', count: 5 },
+            ],
+          },
+        ],
+      },
+    ]);
+
+    // Renamed by whoever holds it, the name follows, with no check between; destroyed, it keeps its last.
+    ye.setName('Yecheng');
+    xu.setName('Xuchang');
+    xu.destroy(null);
+    city(shu, 3, 3, 'Xu');
+
+    expect(sentConditions()[0].name).equal('Yecheng');
+    expect((sentConditions()[1].conditions as any[])[0].name).equal('Xuchang');
+
+    turn();
+
+    // And no definition has gained a name.
+    expect(objectiveDefinitions(game)[0].condition).eql({
+      type: 'city-held',
+      city: ye.id(),
     });
   });
 

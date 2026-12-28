@@ -16,12 +16,16 @@ import { hydrate } from '@civ-clone/core-save-game/hydrate';
 import { save } from '@civ-clone/core-save-game/save';
 import setUp, {
   assignAll,
+  handles,
+  newGame,
   STORY,
   Writing,
   reload,
   warnings,
 } from './lib/setUp';
+import City from '@civ-clone/core-city/City';
 import Game from '@civ-clone/core-game/Game';
+import { cityById, cityIdAt } from '../conditions';
 import { ObjectiveDefinition } from '../ObjectiveDefinition';
 import Player from '@civ-clone/core-player/Player';
 import { runInNewContext } from 'vm';
@@ -43,6 +47,8 @@ const collector = (): (() => void) | null => {
 };
 
 const story = (game: Game): void => defineObjectives(game, ...STORY),
+  statusesOf = (player: Player, game: Game): string[] =>
+    playerObjectivesOf(player, game).map(({ status }) => status),
   // A record as a save has it.
   saved = (file: any, objective: string): any =>
     Object.values(file.entities as { [id: string]: any }).find(
@@ -218,7 +224,7 @@ describe('saving', (): void => {
     const ending = (game: Game): void =>
         defineObjectives(game, {
           id: 'the-end',
-          condition: { type: 'city-held', at: { x: 1, y: 1 } },
+          condition: { type: 'test:city-at', at: { x: 1, y: 1 } },
           endsGame: { reason: 'ye-taken' },
         }),
       { city, game, turn, wei } = await setUp(ending);
@@ -307,12 +313,12 @@ describe('saving', (): void => {
     const before = (game: Game): void =>
         defineObjectives(game, {
           id: 'take-ye',
-          condition: { type: 'city-held', at: { x: 1, y: 1 } },
+          condition: { type: 'test:city-at', at: { x: 1, y: 1 } },
         }),
       after = (game: Game): void =>
         defineObjectives(game, {
           id: 'take-ye',
-          condition: { type: 'city-held', at: { x: 1, y: 1 } },
+          condition: { type: 'test:city-at', at: { x: 1, y: 1 } },
           endsGame: { reason: 'ye-taken' },
           reward: { gold: 100 },
         }),
@@ -545,7 +551,7 @@ describe('saving', (): void => {
       story(game);
       defineObjectives(game, {
         id: 'dropped/hold-ye',
-        condition: { type: 'city-held', at: { x: 1, y: 1 } },
+        condition: { type: 'test:city-at', at: { x: 1, y: 1 } },
         reward: { gold: 500 },
       });
     });
@@ -616,5 +622,132 @@ describe('saving', (): void => {
     expect(loaded.told.map(({ what }) => what)).eql([
       'completed:story/take-ye',
     ]);
+  });
+
+  it('should give a city the same id once loaded, destroyed ones too, so `city-held` names the same city whatever is founded where it stood', async (): Promise<void> => {
+    // As a scenario does, in a new game and again in a loaded one: by where it placed its cities, once they are there.
+    const story = (game: Game): void =>
+        defineObjectives(
+          game,
+          {
+            id: 'hold-ye',
+            condition: {
+              type: 'city-held',
+              city: cityIdAt(game, { x: 1, y: 1 })!,
+            },
+          },
+          {
+            id: 'xu-falls',
+            condition: {
+              type: 'city-held',
+              city: cityIdAt(game, { x: 3, y: 3 })!,
+              orDestroyed: true,
+            },
+            requires: ['hold-ye'],
+          },
+          {
+            id: 'wan-held',
+            condition: {
+              type: 'city-held',
+              city: cityIdAt(game, { x: 5, y: 5 })!,
+            },
+            requires: ['xu-falls'],
+          }
+        ),
+      { city, game, shu, turn, wei, wu } = await setUp(),
+      ye = city(shu, 1, 1, 'Ye'),
+      xu = city(shu, 3, 3, 'Xu'),
+      wan = city(wu, 5, 5, 'Wan');
+
+    // Destroyed before the save, and another founded where it stood.
+    wan.destroy(null);
+
+    const newWan = city(wu, 5, 5, 'Wan');
+
+    story(game);
+    assignAll(wei, game);
+    turn();
+
+    const file = JSON.parse(
+        JSON.stringify(save(game, { name: 'test', createdAt: 0 }))
+      ),
+      loadedGame = newGame();
+
+    hydrate(file, loadedGame);
+
+    const loaded = handles(loadedGame),
+      byId = (id: string): City => cityById(loadedGame, id)!,
+      found = (player: Player, where: City, name: string): City =>
+        new City(
+          player,
+          where.tile(),
+          name,
+          loadedGame.rules,
+          loadedGame.workedTiles
+        );
+
+    // The facts this leans on: every city has the id it had, in the order it was founded in, the destroyed one is
+    //  still among them and still destroyed, and the cities are the loaded game's own.
+    expect(
+      loadedGame.cities.entries().map((loadedCity) => loadedCity.id())
+    ).eql([ye, xu, wan, newWan].map((saved) => saved.id()));
+    expect(byId(wan.id()).destroyed()).true;
+    expect(byId(newWan.id()).destroyed()).false;
+    expect(byId(ye.id()) === ye).false;
+    expect(byId(ye.id()).name()).equal('Ye');
+    expect(byId(ye.id()).player() === loaded.shu).true;
+    // So a tile's first city is the same one, asked of the loaded game.
+    expect(cityIdAt(loadedGame, { x: 1, y: 1 })).equal(ye.id());
+    expect(cityIdAt(loadedGame, { x: 5, y: 5 })).equal(wan.id());
+
+    story(loadedGame);
+
+    expect(objectiveDefinitions(loadedGame)).eql(objectiveDefinitions(game));
+    expect(statusesOf(loaded.wei, loadedGame)).eql([
+      'active',
+      'locked',
+      'locked',
+    ]);
+
+    // Ye taken by a third player isn't Wei's.
+    byId(ye.id()).capture(loaded.wu);
+    loaded.turn();
+
+    expect(statusesOf(loaded.wei, loadedGame)[0]).equal('active');
+
+    byId(ye.id()).capture(loaded.wei);
+    loaded.turn();
+
+    expect(statusesOf(loaded.wei, loadedGame)).eql([
+      'complete',
+      'active',
+      'locked',
+    ]);
+
+    // Xu destroyed, and founded again by Shu under its name: a city made after the load takes an id no other has.
+    byId(xu.id()).destroy(null);
+
+    const newXu = found(loaded.shu, byId(xu.id()), 'Xu');
+
+    expect([ye, xu, wan, newWan].map((saved) => saved.id())).not.include(
+      newXu.id()
+    );
+    expect(cityIdAt(loadedGame, { x: 3, y: 3 })).equal(xu.id());
+
+    loaded.turn();
+
+    // Met by its destruction. The Wan that was destroyed is not the Wan that stands, though Wei takes that one.
+    byId(newWan.id()).capture(loaded.wei);
+    loaded.turn();
+
+    expect(statusesOf(loaded.wei, loadedGame)).eql([
+      'complete',
+      'complete',
+      'active',
+    ]);
+    expect(playerObjectivesOf(loaded.wei, loadedGame)[2].progress).eql({
+      current: 0,
+      target: 1,
+    });
   });
 });
