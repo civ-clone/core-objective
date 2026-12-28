@@ -1,5 +1,10 @@
 import { ObjectiveDefinition } from '../../ObjectiveDefinition';
-import { ObjectiveOptions, registerObjectives } from '../../objectives';
+import {
+  ObjectiveOptions,
+  assignObjectives,
+  objectiveDefinitions,
+  registerObjectives,
+} from '../../objectives';
 import Advance from '@civ-clone/core-science/Advance';
 import City from '@civ-clone/core-city/City';
 import CityCreated from '@civ-clone/core-city/Rules/Created';
@@ -244,6 +249,14 @@ export const reload = (
   return { ...handles(loaded), file };
 };
 
+/** Sets `player` every objective defined in `game`: what a test with one story wants, and no plugin should. */
+export const assignAll = (player: Player, game: Game): PlayerObjective[] =>
+  assignObjectives(
+    player,
+    game,
+    objectiveDefinitions(game).map(({ id }) => id)
+  );
+
 /** What `console.warn` was given while `during` ran. */
 export const warnings = (during: () => void): string[] => {
   const original = console.warn,
@@ -262,21 +275,24 @@ export const warnings = (during: () => void): string[] => {
   return warned;
 };
 
-/** A storyline: take Ye, then hold three cities, then discover Writing, which ends the game. */
+/** A storyline, of the group `story`: take Ye (the city at 1, 1), then hold three cities, then discover Writing, which ends the game. */
 export const STORY: ObjectiveDefinition[] = [
   {
     id: 'story/take-ye',
-    condition: { type: 'city-held', name: 'Ye' },
+    group: 'story',
+    condition: { type: 'city-held', at: { x: 1, y: 1 } },
     reward: { gold: 100 },
   },
   {
     id: 'story/three-cities',
+    group: 'story',
     condition: { type: 'cities-owned', count: 3 },
     requires: ['story/take-ye'],
     reward: { gold: 50 },
   },
   {
     id: 'story/writing',
+    group: 'story',
     condition: { type: 'advance-known', advance: 'Writing' },
     requires: ['story/three-cities'],
     endsGame: { reason: 'story-told' },

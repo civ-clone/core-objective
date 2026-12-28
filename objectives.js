@@ -1,6 +1,6 @@
 "use strict";
 Object.defineProperty(exports, "__esModule", { value: true });
-exports.registerObjectives = exports.getAdditionalData = exports.playerObjectivesOf = exports.assignObjectives = exports.evaluateObjectives = exports.evaluateCondition = exports.goldTreasuryOf = exports.defineObjectives = exports.objectiveDefinition = exports.objectiveDefinitions = exports.registerConditionType = exports.conditionTypes = exports.objectiveRuleIds = void 0;
+exports.registerObjectives = exports.getAdditionalData = exports.playerObjectivesOf = exports.advanceObjective = exports.assignObjectives = exports.evaluateObjectives = exports.evaluateCondition = exports.goldTreasuryOf = exports.defineObjectives = exports.objectiveDefinition = exports.objectiveDefinitions = exports.registerConditionType = exports.conditionTypes = exports.objectiveRuleIds = void 0;
 const checks_1 = require("./checks");
 const conditions_1 = require("./conditions");
 const PlayerObjective_1 = require("./PlayerObjective");
@@ -14,9 +14,16 @@ const Player_1 = require("@civ-clone/core-player/Player");
 const TurnStart_1 = require("@civ-clone/core-player/Rules/TurnStart");
 const endGame_1 = require("@civ-clone/core-turn-based-game/lib/endGame");
 const books = new WeakMap(), 
-// The game whose objectives a rule registry's rule checks: the last one registered with it. A game made to load
-//  into (core-save-game's `gameForLoad`) shares the rules of the game it was made from, and takes them over.
-owners = new WeakMap();
+// The games that share a rule registry, for the one rule in it to find the game a player is in: a game made to
+//  load into (core-save-game's `gameForLoad`) shares the rules of the game it was made from. Each is held weakly,
+//  and the rule holds none of them, so a game nothing else uses any more is let go.
+sharers = new WeakMap();
+const sharing = (rules) => {
+    var _a;
+    return ((_a = sharers.get(rules)) !== null && _a !== void 0 ? _a : [])
+        .map((held) => held.deref())
+        .filter((game) => game !== undefined);
+};
 // By game, and never shared: a second game in the same process starts with the built-in condition types and nothing
 //  else.
 const bookOf = (game) => {
@@ -31,8 +38,8 @@ const bookOf = (game) => {
             gold: null,
             prefix: undefined,
             registered: false,
-            checking: new Set(),
-            again: new Set(),
+            checking: false,
+            waiting: new Set(),
             warned: new Set(),
         };
         books.set(game, book);
@@ -59,8 +66,9 @@ const conditionTypes = (game) => [
 ];
 exports.conditionTypes = conditionTypes;
 /**
- * Adds a kind of condition to `game`, for definitions to name as their `type`. A name is taken once: a second type of
- *  a name is refused, the built-in names included.
+ * Adds a kind of condition to `game`, for definitions to name as their `type`. A name is taken once: another type of
+ *  a name is refused, the built-in names included. The same type again (the same object, or one with the same
+ *  functions and parameters) does nothing, so a plugin's own registration can run again in a game made to load into.
  */
 const registerConditionType = (game, ...types) => {
     const book = bookOf(game);
@@ -68,15 +76,36 @@ const registerConditionType = (game, ...types) => {
         if (typeof (type === null || type === void 0 ? void 0 : type.name) !== 'string' ||
             !checks_1.CONDITION_TYPE_NAME.test(type.name) ||
             typeof type.evaluate !== 'function') {
-            throw new TypeError('A condition type has a `name` of lower-case words and digits joined by hyphens, and an `evaluate` function.');
+            throw new TypeError('A condition type has a `name` of lower-case words and digits joined by hyphens, which may follow an owner and a `:`, and an `evaluate` function.');
         }
-        if (book.conditionTypes.has(type.name)) {
+        const existing = book.conditionTypes.get(type.name);
+        if (existing !== undefined &&
+            (existing === type ||
+                (existing.evaluate === type.evaluate &&
+                    existing.check === type.check &&
+                    JSON.stringify(existing.parameters) ===
+                        JSON.stringify(type.parameters)))) {
+            return;
+        }
+        if (existing !== undefined) {
             throw new TypeError(`The condition type '${type.name}' is already registered in this game.`);
         }
         book.conditionTypes.set(type.name, type);
     });
 };
 exports.registerConditionType = registerConditionType;
+// `value` as text that is the same for the same plain data, whatever order its keys were written in.
+const canonical = (value) => JSON.stringify(value, (key, held) => typeof held === 'object' && held !== null && !Array.isArray(held)
+    ? Object.fromEntries(Object.entries(held).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+    : held);
+const sameData = (a, b) => {
+    try {
+        return canonical(a) === canonical(b);
+    }
+    catch (_a) {
+        return false;
+    }
+};
 /** The objectives defined in `game`, in the order they were defined. */
 const objectiveDefinitions = (game) => [
     ...bookOf(game).definitions.values(),
@@ -90,10 +119,19 @@ exports.objectiveDefinition = objectiveDefinition;
  *  saved. They are checked first (`checkDefinitions`, against the game's condition types and the objectives it already
  *  has), and an `ObjectiveError` with every problem is thrown if any is found, with none of them defined. So register
  *  a condition type of your own before the definitions that use it.
+ *
+ * A definition the game already has, exactly as it is, is passed over, so this can run again in a game made to load
+ *  into, which starts with the definitions of the game it was made from. A different one under an id already taken
+ *  is refused.
  */
 const defineObjectives = (game, ...definitions) => {
-    const book = bookOf(game);
-    const types = [...book.conditionTypes.values()], known = [...book.definitions.keys()];
+    const book = bookOf(game), types = [...book.conditionTypes.values()], known = [...book.definitions.keys()];
+    if (Array.isArray(definitions)) {
+        definitions = definitions.filter((definition) => {
+            const existing = book.definitions.get(definition === null || definition === void 0 ? void 0 : definition.id);
+            return existing === undefined || !sameData(existing, definition);
+        });
+    }
     (0, checks_1.assertDefinitions)(definitions, types, known);
     // Copies, which are all plain data: changing what was handed in afterwards changes nothing. What can't be copied
     //  as plain data (something that holds itself, say) is refused, and the copies are what is checked and kept.
@@ -130,11 +168,12 @@ const goldTreasuryOf = (player, game) => {
 exports.goldTreasuryOf = goldTreasuryOf;
 const NOT_MET = { current: 0, target: 1 };
 /**
- * How far along `condition` is for `player`, read from `game` as it stands. Never throws: a condition of a type the
+ * How far along `condition` is for `player`, read from `game` as it stands. `playerObjective` is the record it is
+ *  being read for, whose count a `counted` condition reads: without one, nothing has been counted. Never throws: a condition of a type the
  *  game doesn't have, or one whose type throws or answers with something that isn't a number, is not met, and is
  *  warned of once.
  */
-const evaluateCondition = (condition, player, game) => {
+const evaluateCondition = (condition, player, game, playerObjective = null) => {
     var _a;
     const type = bookOf(game).conditionTypes.get(condition === null || condition === void 0 ? void 0 : condition.type);
     if (type === undefined) {
@@ -144,7 +183,8 @@ const evaluateCondition = (condition, player, game) => {
     const context = {
         game,
         player,
-        evaluate: (nested) => (0, exports.evaluateCondition)(nested, player, game),
+        count: () => { var _a; return (_a = playerObjective === null || playerObjective === void 0 ? void 0 : playerObjective.count()) !== null && _a !== void 0 ? _a : 0; },
+        evaluate: (nested) => (0, exports.evaluateCondition)(nested, player, game, playerObjective),
         treasury: () => (0, exports.goldTreasuryOf)(player, game),
     };
     try {
@@ -196,19 +236,24 @@ const endFor = ({ endsGame }, player, game) => {
  */
 const evaluateObjectives = (player, game) => {
     const book = bookOf(game);
-    // Asked for while it is under way (a rule for one objective assigning another): the pass under way goes round
-    //  again once that rule and the rest are done, so nothing is completed, and no game ended, part way through a rule.
-    if (book.checking.has(player)) {
-        book.again.add(player);
+    book.waiting.add(player);
+    // Asked for while a check is under way in this game, for this player or another (a rule for one objective
+    //  assigning another): it waits until the objective being completed is done with, rules, ending and all, so
+    //  nothing is completed, and no game ended, part way through a rule.
+    if (book.checking) {
         return;
     }
-    book.checking.add(player);
+    book.checking = true;
     try {
-        checkAll(player, game, book);
+        while (book.waiting.size > 0) {
+            const [next] = book.waiting;
+            book.waiting.delete(next);
+            checkAll(next, game, book);
+        }
     }
     finally {
-        book.checking.delete(player);
-        book.again.delete(player);
+        book.checking = false;
+        book.waiting.clear();
     }
 };
 exports.evaluateObjectives = evaluateObjectives;
@@ -216,7 +261,7 @@ const checkAll = (player, game, book) => {
     const registry = game.extension(PlayerObjective_1.playerObjectives);
     let changed;
     do {
-        changed = book.again.delete(player);
+        changed = false;
         registry
             .getByPlayer(player)
             .forEach((playerObjective) => {
@@ -255,7 +300,7 @@ const checkAll = (player, game, book) => {
                 playerObjective.activate();
                 changed = true;
             }
-            const progress = (0, exports.evaluateCondition)(definition.condition, player, game);
+            const progress = (0, exports.evaluateCondition)(definition.condition, player, game, playerObjective);
             playerObjective.setProgress(progress);
             if (isMet(progress)) {
                 // The record first: whatever the reward or a rule does next, a save made from here on has it as complete.
@@ -269,7 +314,7 @@ const checkAll = (player, game, book) => {
                 }
                 playerObjective.setEndingOwed(definition.endsGame !== undefined);
                 try {
-                    game.rules.process(ObjectiveCompleted_1.default, playerObjective, definition);
+                    game.rules.process(ObjectiveCompleted_1.default, playerObjective, definition, player, game);
                 }
                 finally {
                     // Whatever a rule threw, the game it should have ended is ended.
@@ -279,26 +324,47 @@ const checkAll = (player, game, book) => {
                 return;
             }
             if (definition.failsWhen !== undefined &&
-                isMet((0, exports.evaluateCondition)(definition.failsWhen, player, game)) &&
+                isMet((0, exports.evaluateCondition)(definition.failsWhen, player, game, playerObjective)) &&
                 playerObjective.fail(game.turn.value())) {
                 changed = true;
-                game.rules.process(ObjectiveFailed_1.default, playerObjective, definition);
+                game.rules.process(ObjectiveFailed_1.default, playerObjective, definition, player, game);
             }
         });
-    } while (changed || book.again.has(player));
+    } while (changed);
 };
 /**
- * Sets `player` the objectives `ids` (every one defined in `game`, without), with everything each requires, however
- *  indirectly, and checks them: at once, or from inside a rule for one of the player's objectives, as soon as those
- *  rules are done. One with nothing to wait for starts `active`, and the rest `locked`. Returns
- *  the records it made, those required first.
+ * Sets `player` the objectives `which` (some ids, or every one defined in `game` with a `group`), with everything
+ *  each requires, however indirectly, and checks them: at once, or from inside a rule for an objective, as soon as
+ *  that objective is done with. One with nothing to wait for starts `active`, and the rest `locked`. Returns the
+ *  records it made, those required first.
+ *
+ * There is no assigning everything defined: two plugins' objectives in one game are two players' stories.
  *
  * One the player already has is left as it is, so this is safe to call again: on a load, say, where the save's records
- *  are already in the game. An id nothing defines is refused, with an `ObjectiveError`, before anything is assigned.
- *  A computer player can be given objectives, and they are checked as anyone's are, but it does nothing about them.
+ *  are already in the game. An id nothing defines, or a group nothing is in, is refused, with an `ObjectiveError`,
+ *  before anything is assigned. A computer player can be given objectives, and they are checked as anyone's are, but
+ *  it does nothing about them.
  */
-const assignObjectives = (player, game, ids) => {
-    const book = bookOf(game), registry = game.extension(PlayerObjective_1.playerObjectives), asked = ids !== null && ids !== void 0 ? ids : [...book.definitions.keys()], unknown = asked.filter((id) => !book.definitions.has(id));
+const assignObjectives = (player, game, which) => {
+    const book = bookOf(game), registry = game.extension(PlayerObjective_1.playerObjectives);
+    if (!Array.isArray(which) &&
+        (typeof which !== 'object' ||
+            which === null ||
+            typeof which.group !== 'string')) {
+        throw new checks_1.ObjectiveError([
+            'say which objectives to assign: a list of ids, or `{ group }`',
+        ]);
+    }
+    const asked = Array.isArray(which)
+        ? which
+        : [...book.definitions.values()]
+            .filter(({ group }) => group === which.group)
+            .map(({ id }) => id), unknown = asked.filter((id) => !book.definitions.has(id));
+    if (!Array.isArray(which) && asked.length === 0) {
+        throw new checks_1.ObjectiveError([
+            `no objective defined in this game is in the group '${which.group}'`,
+        ]);
+    }
     if (unknown.length > 0) {
         throw new checks_1.ObjectiveError(unknown.map((id) => `'${String(id)}' can't be assigned: it is no objective defined in this game`));
     }
@@ -323,6 +389,26 @@ const assignObjectives = (player, game, ids) => {
 };
 exports.assignObjectives = assignObjectives;
 /**
+ * Counts `by` (1 without) towards `player`'s objective `id`, for a `counted` condition to read, and checks their
+ *  objectives at once: for a plugin's own rules to call as something happens ("win three battles" counts each battle
+ *  won). Only an `active` objective is counted towards: returns whether it was. What is counted is saved with the
+ *  record.
+ */
+const advanceObjective = (player, game, id, by = 1) => {
+    const playerObjective = game
+        .extension(PlayerObjective_1.playerObjectives)
+        .getByPlayerAndObjective(player, id);
+    if (playerObjective === null ||
+        playerObjective.status() !== 'active' ||
+        !Number.isFinite(by)) {
+        return false;
+    }
+    playerObjective.addCount(by);
+    (0, exports.evaluateObjectives)(player, game);
+    return true;
+};
+exports.advanceObjective = advanceObjective;
+/**
  * `player`'s objectives as their client is sent them, in the order they were assigned. Read from the records and the
  *  definitions, and never from the game, so it is quick however often it is asked: the progress is the last check's.
  *  A record whose objective nothing loaded here defines is left out, as there is nothing to say of it.
@@ -333,7 +419,7 @@ const playerObjectivesOf = (player, game) => {
         .extension(PlayerObjective_1.playerObjectives)
         .getByPlayer(player)
         .flatMap((playerObjective) => {
-        var _a, _b, _c;
+        var _a, _b, _c, _d;
         const definition = definitions.get(playerObjective.objective());
         if (definition === undefined) {
             return [];
@@ -341,11 +427,13 @@ const playerObjectivesOf = (player, game) => {
         return [
             {
                 id: definition.id,
+                group: (_a = definition.group) !== null && _a !== void 0 ? _a : null,
                 status: playerObjective.status(),
+                condition: JSON.parse(JSON.stringify(definition.condition)),
                 progress: playerObjective.progress(),
-                requires: [...((_a = definition.requires) !== null && _a !== void 0 ? _a : [])],
+                requires: [...((_b = definition.requires) !== null && _b !== void 0 ? _b : [])],
                 reward: definition.reward === undefined ? null : { ...definition.reward },
-                endsGame: (_c = (_b = definition.endsGame) === null || _b === void 0 ? void 0 : _b.reason) !== null && _c !== void 0 ? _c : null,
+                endsGame: (_d = (_c = definition.endsGame) === null || _c === void 0 ? void 0 : _c.reason) !== null && _d !== void 0 ? _d : null,
                 completedTurn: playerObjective.completedTurn(),
                 failedTurn: playerObjective.failedTurn(),
             },
@@ -353,16 +441,19 @@ const playerObjectivesOf = (player, game) => {
     });
 };
 exports.playerObjectivesOf = playerObjectivesOf;
-// The game to read for a rule or a key registered with `game`, for `player`: the last game to register with those
-//  rules that the player is in, so a game made to load into takes its own players and leaves the first game its own.
-const ownerOf = (game) => (player) => {
-    var _a, _b;
-    return (_b = [...((_a = owners.get(game.rules)) !== null && _a !== void 0 ? _a : [])]
+// The game `player` is in, of those that share `rules`: the last to register that has them, so a game made to load
+//  into takes its own players and leaves the first game its own. It holds no game: see `sharers`.
+const gameOf = (rules) => (player) => {
+    var _a;
+    return (_a = sharing(rules)
         .reverse()
-        .find((owner) => owner.players.includes(player))) !== null && _b !== void 0 ? _b : game;
+        .find((game) => game.players.includes(player))) !== null && _a !== void 0 ? _a : null;
 };
 const additionalDataFor = (current) => [
-    new AdditionalData_1.default(Player_1.default, 'objectives', (player) => (0, exports.playerObjectivesOf)(player, current(player))),
+    new AdditionalData_1.default(Player_1.default, 'objectives', (player) => {
+        const game = current(player);
+        return game === null ? [] : (0, exports.playerObjectivesOf)(player, game);
+    }),
 ];
 /**
  * Each player's objectives as `objectives`, a key of that player's own data: `playerObjectivesOf`. A player's data
@@ -385,14 +476,14 @@ exports.getAdditionalData = getAdditionalData;
  *  was made from for that game's, and it starts with that game's definitions, condition types and options.
  */
 const registerObjectives = (game, { gold, prefix, turnStart = new Low_1.default() } = {}) => {
-    var _a, _b;
+    var _a;
     const book = bookOf(game);
     if (book.registered) {
         return;
     }
-    const sharing = (_a = owners.get(game.rules)) !== null && _a !== void 0 ? _a : [], from = sharing.length === 0 ? null : bookOf(sharing[sharing.length - 1]);
+    const others = sharing(game.rules), from = others.length === 0 ? null : bookOf(others[others.length - 1]);
     book.registered = true;
-    book.gold = (_b = gold !== null && gold !== void 0 ? gold : from === null || from === void 0 ? void 0 : from.gold) !== null && _b !== void 0 ? _b : null;
+    book.gold = (_a = gold !== null && gold !== void 0 ? gold : from === null || from === void 0 ? void 0 : from.gold) !== null && _a !== void 0 ? _a : null;
     book.prefix = prefix !== null && prefix !== void 0 ? prefix : from === null || from === void 0 ? void 0 : from.prefix;
     from === null || from === void 0 ? void 0 : from.conditionTypes.forEach((type, name) => {
         if (!book.conditionTypes.has(name)) {
@@ -404,8 +495,10 @@ const registerObjectives = (game, { gold, prefix, turnStart = new Low_1.default(
             book.definitions.set(id, definition);
         }
     });
-    owners.set(game.rules, [...sharing, game]);
-    const current = ownerOf(game), ruleId = (0, exports.objectiveRuleIds)(book.prefix).turnStart;
+    // Those still in use, and this one.
+    sharers.set(game.rules, [...others, game].map((sharer) => new WeakRef(sharer)));
+    // Of the registry alone: a rule or a key that held the game would keep it for as long as the registry is.
+    const current = gameOf(game.rules), ruleId = (0, exports.objectiveRuleIds)(book.prefix).turnStart;
     if (game.classes.get('PlayerObjective') !== PlayerObjective_1.default) {
         game.classes.register(PlayerObjective_1.default);
     }
@@ -415,8 +508,16 @@ const registerObjectives = (game, { gold, prefix, turnStart = new Low_1.default(
         game.additionalData.register(...additionalDataFor(current));
     }
     if (game.rules.getById(ruleId) === null) {
-        game.rules.register(new TurnStart_1.default(ruleId, turnStart, new Criterion_1.default((player) => current(player).extension(PlayerObjective_1.playerObjectives).getByPlayer(player)
-            .length > 0), new Effect_1.default((player) => (0, exports.evaluateObjectives)(player, current(player)))));
+        game.rules.register(new TurnStart_1.default(ruleId, turnStart, new Criterion_1.default((player) => {
+            const playing = current(player);
+            return (playing !== null &&
+                playing.extension(PlayerObjective_1.playerObjectives).getByPlayer(player).length > 0);
+        }), new Effect_1.default((player) => {
+            const playing = current(player);
+            if (playing !== null) {
+                (0, exports.evaluateObjectives)(player, playing);
+            }
+        })));
     }
 };
 exports.registerObjectives = registerObjectives;

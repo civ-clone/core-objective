@@ -24,9 +24,18 @@ const ID = /^[a-z0-9]+([-.:/][a-z0-9]+)*$/;
 const REASON = /^[a-z]+(-[a-z]+)*$/;
 
 /** What a condition type's name must be. */
-export const CONDITION_TYPE_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+export const CONDITION_TYPE_NAME =
+  /^([a-z0-9]+(-[a-z0-9]+)*:)?[a-z0-9]+(-[a-z0-9]+)*$/;
 
-const KEYS = ['id', 'condition', 'requires', 'reward', 'endsGame', 'failsWhen'];
+const KEYS = [
+  'id',
+  'group',
+  'condition',
+  'requires',
+  'reward',
+  'endsGame',
+  'failsWhen',
+];
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -273,6 +282,13 @@ export const checkDefinitions = (
           unknown
         )}, which an objective doesn't have (it has: ${listed(KEYS)})`
       );
+    }
+
+    if (
+      definition.group !== undefined &&
+      (typeof definition.group !== 'string' || definition.group.trim() === '')
+    ) {
+      problems.push(`${the}: its \`group\` is not a name`);
     }
 
     problems.push(

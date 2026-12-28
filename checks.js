@@ -18,8 +18,16 @@ const ID = /^[a-z0-9]+([-.:/][a-z0-9]+)*$/;
 /** What a reason for the game ending must be, as core-turn-based-game's are: lower-case words joined by hyphens. */
 const REASON = /^[a-z]+(-[a-z]+)*$/;
 /** What a condition type's name must be. */
-exports.CONDITION_TYPE_NAME = /^[a-z0-9]+(-[a-z0-9]+)*$/;
-const KEYS = ['id', 'condition', 'requires', 'reward', 'endsGame', 'failsWhen'];
+exports.CONDITION_TYPE_NAME = /^([a-z0-9]+(-[a-z0-9]+)*:)?[a-z0-9]+(-[a-z0-9]+)*$/;
+const KEYS = [
+    'id',
+    'group',
+    'condition',
+    'requires',
+    'reward',
+    'endsGame',
+    'failsWhen',
+];
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** `value` as words for a problem: never throws, as `String` does for an object with no way to be a string. */
 const said = (value) => {
@@ -172,6 +180,10 @@ const checkDefinitions = (definitions, types = conditions_1.default, known = [])
         const the = `the objective '${id}'`, unknown = Object.keys(definition).filter((key) => !KEYS.includes(key));
         if (unknown.length > 0) {
             problems.push(`${the} has ${listed(unknown)}, which an objective doesn't have (it has: ${listed(KEYS)})`);
+        }
+        if (definition.group !== undefined &&
+            (typeof definition.group !== 'string' || definition.group.trim() === '')) {
+            problems.push(`${the}: its \`group\` is not a name`);
         }
         problems.push(...(0, exports.checkCondition)(definition.condition, `${the}: its condition`, typeList));
         if (definition.failsWhen !== undefined) {

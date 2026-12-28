@@ -39,6 +39,11 @@ export type ObjectiveEnding = {
 export type ObjectiveDefinition = {
   /** Unique among everything a game loads, and what a save names it by, so it can't change once a save has it. */
   id: string;
+  /**
+   * A name for the objectives that go together, one storyline's or a tutorial's, for `assignObjectives` to set a
+   *  player all of them by (`{ group }`).
+   */
+  group?: string;
   /** What completes it. */
   condition: ObjectiveCondition;
   /**

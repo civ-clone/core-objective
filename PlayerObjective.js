@@ -15,6 +15,7 @@ class PlayerObjective extends DataObject_1.DataObject {
     constructor(player, objective) {
         super();
         this._completedTurn = null;
+        this._count = 0;
         this._current = 0;
         this._endingOwed = false;
         this._failedTurn = null;
@@ -24,6 +25,18 @@ class PlayerObjective extends DataObject_1.DataObject {
         this._player = player;
         this._objective = objective;
         this.addKey('completedTurn', 'failedTurn', 'objective', 'player', 'progress', 'status');
+    }
+    /** Adds `by` to its count (`count()`). */
+    addCount(by) {
+        this._count = this.count() + by;
+    }
+    /**
+     * What a plugin has counted towards it with `advanceObjective`: battles won, say. A `counted` condition reads it.
+     *  Nought until something is counted.
+     */
+    count() {
+        var _a;
+        return (_a = this._count) !== null && _a !== void 0 ? _a : 0;
     }
     /** Becomes `active`, from `locked`: what it requires is complete. */
     activate() {

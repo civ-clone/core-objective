@@ -1,14 +1,26 @@
 import {
+  advanceObjective,
   assignObjectives,
   defineObjectives,
+  evaluateCondition,
   evaluateObjectives,
   objectiveDefinition,
   objectiveDefinitions,
   objectiveRuleIds,
   registerObjectives,
 } from '../objectives';
-import setUp, { FIRST_YEAR, STORY, Writing, warnings } from './lib/setUp';
+import setUp, {
+  assignAll,
+  FIRST_YEAR,
+  STORY,
+  Writing,
+  warnings,
+} from './lib/setUp';
+import City from '@civ-clone/core-city/City';
+import CityCreated from '@civ-clone/core-city/Rules/Created';
 import Effect from '@civ-clone/core-rule/Effect';
+import { instance as additionalDataRegistryInstance } from '@civ-clone/core-data-object/AdditionalDataRegistry';
+import { defaultGame } from '@civ-clone/core-game/defaultGame';
 import Game from '@civ-clone/core-game/Game';
 import GameOver from '@civ-clone/core-turn-based-game/Rules/GameOver';
 import GameResult from '@civ-clone/core-turn-based-game/GameResult';
@@ -34,11 +46,20 @@ const story = (game: Game): void => defineObjectives(game, ...STORY),
 
 describe('registering', (): void => {
   it('should register nothing when the package is imported', (): void => {
-    const game = new Game();
-
-    expect(game.rules.entries()).length(0);
-    expect(game.additionalData.entries()).length(0);
-    expect(game.madeExtensions()).length(0);
+    // The game every plugin registers with as it is imported, and the registries it shares with the process.
+    expect(defaultGame.rules.getById(objectiveRuleIds().turnStart)).null;
+    expect(defaultGame.rules.get(ObjectiveCompleted)).eql([]);
+    expect(
+      additionalDataRegistryInstance
+        .entries()
+        .filter((additionalData) => additionalData.key() === 'objectives')
+    ).eql([]);
+    expect(defaultGame.classes.get('PlayerObjective')).null;
+    expect(
+      defaultGame
+        .madeExtensions()
+        .filter(([extension]) => extension === playerObjectives)
+    ).eql([]);
   });
 
   it('should add one rule, by an id that can be switched off, and do nothing a second time', (): void => {
@@ -118,6 +139,29 @@ describe('defining', (): void => {
     expect(objectiveDefinitions(game)).eql([]);
   });
 
+  it('should pass over a definition the game already has as it is, and refuse another under its id', (): void => {
+    const game = new Game();
+
+    story(game);
+    // Again, as a plugin's own registration runs again; its keys in another order are the same definition.
+    story(game);
+    defineObjectives(game, {
+      reward: { gold: 100 },
+      condition: { at: { y: 1, x: 1 }, type: 'city-held' },
+      group: 'story',
+      id: 'story/take-ye',
+    });
+
+    expect(objectiveDefinitions(game)).eql(STORY);
+    expect(() =>
+      defineObjectives(game, { ...STORY[0], reward: { gold: 999 } })
+    ).throw(
+      ObjectiveError,
+      /the objective 'story\/take-ye' is already defined in this game/
+    );
+    expect(objectiveDefinition(game, 'story/take-ye')).eql(STORY[0]);
+  });
+
   it('should define none of a list with a problem in it', (): void => {
     const game = new Game();
 
@@ -134,7 +178,7 @@ describe('defining', (): void => {
 describe('assigning', (): void => {
   it('should make a record for each objective, active where nothing is required and locked where something is', async (): Promise<void> => {
     const { game, shu, wei } = await setUp(story),
-      made = assignObjectives(wei, game);
+      made = assignAll(wei, game);
 
     expect(made.map((playerObjective) => playerObjective.objective())).eql([
       'story/take-ye',
@@ -176,9 +220,7 @@ describe('assigning', (): void => {
     expect(first.status()).equal('complete');
     expect(assignObjectives(wei, game, ['story/take-ye'])).eql([]);
     expect(
-      assignObjectives(wei, game).map((playerObjective) =>
-        playerObjective.objective()
-      )
+      assignAll(wei, game).map((playerObjective) => playerObjective.objective())
     ).eql(['story/three-cities', 'story/writing']);
     expect(game.extension(playerObjectives).getByPlayer(wei)).length(3);
     expect(game.extension(playerObjectives).getByPlayer(wei)[0]).equal(first);
@@ -200,7 +242,7 @@ describe('assigning', (): void => {
     const { city, game, gold, told, wei } = await setUp(story);
 
     city(wei, 1, 1, 'Ye');
-    assignObjectives(wei, game);
+    assignAll(wei, game);
 
     expect(statuses(game, wei)).eql({
       'story/take-ye': 'complete',
@@ -212,12 +254,171 @@ describe('assigning', (): void => {
   });
 });
 
+describe('assigning a group', (): void => {
+  const two = (game: Game): void =>
+    defineObjectives(
+      game,
+      ...STORY,
+      {
+        id: 'tutorial/found-a-city',
+        group: 'tutorial',
+        condition: { type: 'cities-owned', count: 1 },
+      },
+      {
+        id: 'tutorial/explore',
+        group: 'tutorial',
+        condition: { type: 'tiles-seen', count: 30 },
+        // Of no group, and assigned with what requires it.
+        requires: ['loose'],
+      },
+      { id: 'loose', condition: { type: 'cities-owned', count: 1 } }
+    );
+
+  it('should set a player the objectives of that group, and what they require, and no other story’s', async (): Promise<void> => {
+    const { game, shu, wei } = await setUp(two);
+
+    assignObjectives(wei, game, { group: 'story' });
+    assignObjectives(shu, game, { group: 'tutorial' });
+
+    expect(Object.keys(statuses(game, wei))).eql(STORY.map(({ id }) => id));
+    expect(Object.keys(statuses(game, shu))).eql([
+      'tutorial/found-a-city',
+      'loose',
+      'tutorial/explore',
+    ]);
+  });
+
+  it('should refuse a group nothing is in, and a call that says neither ids nor a group', async (): Promise<void> => {
+    const { game, wei } = await setUp(two);
+
+    expect(() => assignObjectives(wei, game, { group: 'stroy' })).throw(
+      ObjectiveError,
+      /no objective defined in this game is in the group 'stroy'/
+    );
+    // There is no "everything defined".
+    expect(() => (assignObjectives as any)(wei, game)).throw(
+      ObjectiveError,
+      /say which objectives to assign: a list of ids, or `\{ group \}`/
+    );
+    expect(statuses(game, wei)).eql({});
+  });
+});
+
+describe('counting towards an objective', (): void => {
+  const battles = (game: Game): void =>
+    defineObjectives(
+      game,
+      {
+        id: 'win-three-battles',
+        condition: { type: 'counted', target: 3 },
+        reward: { gold: 30 },
+      },
+      {
+        id: 'then-two-more',
+        condition: { type: 'counted', target: 2 },
+        requires: ['win-three-battles'],
+      }
+    );
+
+  it('should count what a plugin’s rules tell it, checking at once, and complete at the target', async (): Promise<void> => {
+    const { game, gold, shu, told, wei } = await setUp(battles);
+
+    assignAll(wei, game);
+    assignAll(shu, game);
+
+    const [record] = game.extension(playerObjectives).getByPlayer(wei);
+
+    expect(record.progress()).eql({ current: 0, target: 3 });
+    expect(advanceObjective(wei, game, 'win-three-battles')).true;
+    expect(record.count()).equal(1);
+    // Checked at once, with no turn between.
+    expect(record.progress()).eql({ current: 1, target: 3 });
+    expect(advanceObjective(wei, game, 'win-three-battles', 2)).true;
+    expect(record.status()).equal('complete');
+    expect(record.progress()).eql({ current: 3, target: 3 });
+    expect(gold(wei).value()).equal(30);
+    expect(told).eql([{ what: 'completed:win-three-battles', player: wei }]);
+
+    // Each player's count is their own, and each objective's.
+    expect(game.extension(playerObjectives).getByPlayer(shu)[0].count()).equal(
+      0
+    );
+    expect(statuses(game, wei)['then-two-more']).equal('active');
+    expect(game.extension(playerObjectives).getByPlayer(wei)[1].progress()).eql(
+      { current: 0, target: 2 }
+    );
+  });
+
+  it('should count only towards an active objective the player has', async (): Promise<void> => {
+    const { game, shu, wei } = await setUp(battles);
+
+    assignAll(wei, game);
+
+    // Locked, not theirs, no such objective, and no number.
+    expect(advanceObjective(wei, game, 'then-two-more')).false;
+    expect(advanceObjective(shu, game, 'win-three-battles')).false;
+    expect(advanceObjective(wei, game, 'no-such')).false;
+    expect(advanceObjective(wei, game, 'win-three-battles', NaN)).false;
+
+    advanceObjective(wei, game, 'win-three-battles', 3);
+
+    // Complete: nothing more is counted.
+    expect(advanceObjective(wei, game, 'win-three-battles')).false;
+    expect(game.extension(playerObjectives).getByPlayer(wei)[0].count()).equal(
+      3
+    );
+    expect(game.extension(playerObjectives).getByPlayer(wei)[1].count()).equal(
+      0
+    );
+  });
+
+  it('should read nothing counted for a condition read on its own', async (): Promise<void> => {
+    const { game, wei } = await setUp(battles);
+
+    assignAll(wei, game);
+    advanceObjective(wei, game, 'win-three-battles');
+
+    const [record] = game.extension(playerObjectives).getByPlayer(wei),
+      condition = { type: 'counted', target: 3 };
+
+    expect(evaluateCondition(condition, wei, game)).eql({
+      current: 0,
+      target: 3,
+    });
+    expect(evaluateCondition(condition, wei, game, record)).eql({
+      current: 1,
+      target: 3,
+    });
+  });
+
+  it('should let a plugin check at once after something happens, so founding a city ticks the same turn', async (): Promise<void> => {
+    const { city, game, told, wei } = await setUp((game: Game): void => {
+      defineObjectives(game, {
+        id: 'found-a-city',
+        condition: { type: 'cities-owned', count: 1 },
+      });
+      game.rules.register(
+        new CityCreated(
+          new Effect((founded: City): void =>
+            evaluateObjectives(founded.player(), game)
+          )
+        )
+      );
+    });
+
+    assignAll(wei, game);
+    city(wei, 1, 1, 'Luoyang');
+
+    expect(told).eql([{ what: 'completed:found-a-city', player: wei }]);
+  });
+});
+
 describe('checking', (): void => {
   it('should check a player’s objectives at the start of their turn, and nobody else’s', async (): Promise<void> => {
     const { city, game, shu, told, turn, wei } = await setUp(story);
 
-    assignObjectives(wei, game);
-    assignObjectives(shu, game);
+    assignAll(wei, game);
+    assignAll(shu, game);
     city(wei, 1, 1, 'Ye');
 
     // Nothing is checked until a turn starts.
@@ -247,7 +448,7 @@ describe('checking', (): void => {
     game.rules.register(
       new TurnStart(new Effect((player: Player) => gold(player).add(10)))
     );
-    assignObjectives(wei, game);
+    assignAll(wei, game);
     turn(wei);
 
     expect(statuses(game, wei)).eql({ 'save-up': 'complete' });
@@ -256,7 +457,7 @@ describe('checking', (): void => {
   it('should follow a chain, each step active only once the one before is complete', async (): Promise<void> => {
     const { city, game, gold, learn, told, turn, wei } = await setUp(story);
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
 
     // The last step's condition is met long before its turn comes: it stays locked, and unchecked.
     learn(wei, Writing);
@@ -331,7 +532,7 @@ describe('checking', (): void => {
       )
     );
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
     city(wei, 1, 1, 'Luoyang');
     turn();
 
@@ -354,7 +555,7 @@ describe('checking', (): void => {
   it('should complete an objective once: its reward once and its rule once, however often it is checked', async (): Promise<void> => {
     const { city, game, gold, told, turn, wei } = await setUp(story);
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
 
     const ye = city(wei, 1, 1, 'Ye');
 
@@ -399,7 +600,7 @@ describe('checking', (): void => {
       )
     );
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
     city(wei, 1, 1, 'Ye');
     turn();
 
@@ -445,7 +646,7 @@ describe('checking', (): void => {
         game,
         {
           id: 'ye-in-time',
-          condition: { type: 'city-held', name: 'Ye' },
+          condition: { type: 'city-held', at: { x: 1, y: 1 } },
           failsWhen: { type: 'year-reached', year: FIRST_YEAR + 4 },
           reward: { gold: 100 },
         },
@@ -457,7 +658,7 @@ describe('checking', (): void => {
       )
     );
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
     turn();
     turn();
 
@@ -486,14 +687,14 @@ describe('checking', (): void => {
     const { city, game, told, turn, wei } = await setUp((game: Game): void =>
       defineObjectives(game, {
         id: 'ye-in-time',
-        condition: { type: 'city-held', name: 'Ye' },
+        condition: { type: 'city-held', at: { x: 1, y: 1 } },
         failsWhen: { type: 'year-reached', year: FIRST_YEAR },
       })
     );
 
     city(wei, 1, 1, 'Ye');
     turn();
-    assignObjectives(wei, game);
+    assignAll(wei, game);
 
     expect(told.map(({ what }) => what)).eql(['completed:ye-in-time']);
   });
@@ -503,7 +704,7 @@ describe('checking', (): void => {
       [treasury] = game.playerTreasuries.getByPlayer(wei);
 
     game.playerTreasuries.unregister(treasury);
-    assignObjectives(wei, game);
+    assignAll(wei, game);
     city(wei, 1, 1, 'Ye');
 
     const warned = warnings((): void => {
@@ -548,7 +749,7 @@ describe('an objective that ends the game', (): void => {
     const { city, game, learn, told, turn, wei } = await setUp(story),
       results = over(game);
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
     city(wei, 1, 1, 'Ye');
     city(wei, 3, 3, 'Luoyang');
     city(wei, 5, 5, 'Xuchang');
@@ -589,7 +790,7 @@ describe('an objective that ends the game', (): void => {
       )
     );
     // Met as it is assigned.
-    expect(() => assignObjectives(wei, game)).throw('a notice went wrong');
+    expect(() => assignAll(wei, game)).throw('a notice went wrong');
     expect(results).length(1);
     expect(results[0].reason()).equal('time-up');
 
@@ -620,7 +821,7 @@ describe('an objective that ends the game', (): void => {
       new ObjectiveCompleted(
         new Effect((playerObjective: PlayerObjective): void => {
           order.push(`first:${playerObjective.objective()}`);
-          assignObjectives(playerObjective.player(), game);
+          assignAll(playerObjective.player(), game);
           evaluateObjectives(playerObjective.player(), game);
         })
       ),
@@ -648,6 +849,72 @@ describe('an objective that ends the game', (): void => {
     ]);
   });
 
+  it('should end it only after every rule for another player’s objective, when one of those rules sets its player the ending', async (): Promise<void> => {
+    const { game, shu, turn, wei } = await setUp((game: Game): void =>
+        defineObjectives(
+          game,
+          {
+            id: 'wei/first',
+            condition: { type: 'year-reached', year: FIRST_YEAR + 2 },
+            reward: { gold: 10 },
+          },
+          {
+            id: 'wei/next',
+            condition: { type: 'year-reached', year: FIRST_YEAR },
+            requires: ['wei/first'],
+          },
+          {
+            id: 'shu/the-end',
+            // Met already when it is assigned.
+            condition: { type: 'year-reached', year: FIRST_YEAR },
+            endsGame: { reason: 'shu-wins' },
+          }
+        )
+      ),
+      order: string[] = [];
+
+    game.rules.register(
+      new ObjectiveCompleted(
+        new Effect((playerObjective: PlayerObjective): void => {
+          order.push(`first:${playerObjective.objective()}`);
+
+          if (playerObjective.objective() === 'wei/first') {
+            assignObjectives(shu, game, ['shu/the-end']);
+          }
+        })
+      ),
+      new ObjectiveCompleted(
+        new Effect((playerObjective: PlayerObjective): void => {
+          order.push(
+            `second:${playerObjective.objective()}:${
+              game.gameResult.get() === null ? 'playing' : 'over'
+            }`
+          );
+        })
+      ),
+      new GameOver(
+        new Effect((result: GameResult): void => {
+          order.push(`over:${result.reason()}`);
+        })
+      )
+    );
+    assignObjectives(wei, game, ['wei/next']);
+    turn(wei);
+    turn(wei);
+
+    // Wei's own check is finished, what it unlocked included, before Shu's begins.
+    expect(order).eql([
+      'first:wei/first',
+      'second:wei/first:playing',
+      'first:wei/next',
+      'second:wei/next:playing',
+      'first:shu/the-end',
+      'second:shu/the-end:playing',
+      'over:shu-wins',
+    ]);
+    expect(game.gameResult.get()!.winner()).equal(shu);
+  });
+
   it('should end it with no winner where it says so, and leave a game already over as it ended', async (): Promise<void> => {
     const { game, shu, turn, wei } = await setUp((game: Game): void =>
         defineObjectives(
@@ -666,8 +933,8 @@ describe('an objective that ends the game', (): void => {
       ),
       results = over(game);
 
-    assignObjectives(wei, game);
-    assignObjectives(shu, game);
+    assignAll(wei, game);
+    assignAll(shu, game);
     turn();
     turn();
 

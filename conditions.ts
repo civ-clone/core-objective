@@ -11,6 +11,11 @@ export type ConditionContext = {
   player: Player;
   /** How far along another condition is for the same player, for a type made of other conditions (`all-of`). */
   evaluate(condition: ObjectiveCondition): ObjectiveProgress;
+  /**
+   * What has been counted towards the objective being checked (`advanceObjective`): nought for a condition read on
+   *  its own, with no objective.
+   */
+  count(): number;
   /** The treasury the player's gold is in (`registerObjectives`' `gold`), or `null` when they have none. */
   treasury(): PlayerTreasury | null;
 };
@@ -29,7 +34,10 @@ export type ConditionCheck = {
  *  `registerConditionType`.
  */
 export type ObjectiveConditionType = {
-  /** Lower-case words joined by hyphens: `cities-owned`. */
+  /**
+   * Lower-case words joined by hyphens (`cities-owned`), after its owner's name and a `:` for a package's own
+   *  (`my-plugin:turns-played`), so two packages can't meet on a name.
+   */
   name: string;
   /**
    * The parameters a condition of this type takes, besides its `type`. Given them, a condition with any other is
@@ -75,12 +83,6 @@ export const isA = (value: unknown, name: string): boolean => {
 
   return false;
 };
-
-// As core-civilization's `CityNameRegistry` compares names: two that differ only in case are one name to a player.
-const collator = new Intl.Collator('en', { sensitivity: 'accent' });
-
-const sameName = (a: string, b: string): boolean =>
-  collator.compare(a.trim(), b.trim()) === 0;
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -152,7 +154,7 @@ const progressOfEach = (
  * | `type` | Parameters | Met when the player… |
  * | - | - | - |
  * | `cities-owned` | `count` | has that many cities |
- * | `city-held` | `name`, or `at: { x, y }` | has the city of that name, or the city on that tile |
+ * | `city-held` | `at: { x, y }` | has the city on that tile |
  * | `tiles-seen` | `count` | has seen that many tiles |
  * | `advance-known` | `advance` (a class name) | has discovered it |
  * | `players-met` | `count`, or `civilization` (a class name) | has met that many other players, or that one |
@@ -161,6 +163,7 @@ const progressOfEach = (
  * | `units-owned` | `unit` (a class name), `count` (1 without) | has that many units of that class, or of one that extends it |
  * | `all-of` | `conditions` | meets every one of them |
  * | `any-of` | `conditions` | meets one of them |
+ * | `counted` | `target` | has had that much counted towards the objective, by `advanceObjective` |
  */
 export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
   {
@@ -174,24 +177,19 @@ export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
   },
   {
     name: 'city-held',
-    parameters: ['name', 'at'],
-    check: ({ name, at }) =>
-      (name === undefined) === (at === undefined)
-        ? [
-            "needs one of `name`, the city's name, and `at`, its tile's `x` and `y`",
-          ]
-        : name !== undefined && !isText(name)
-        ? ["needs `name` to be the city's name"]
-        : at !== undefined && !isPosition(at)
-        ? ['needs `at` to be a tile: `x` and `y`, each a whole number']
-        : [],
-    evaluate: ({ name, at }, context) =>
+    // By its tile and never its name: a city can be renamed, by whoever holds it, to anything.
+    parameters: ['at'],
+    check: ({ at }) =>
+      isPosition(at)
+        ? []
+        : ["needs `at`, the city's tile: `x` and `y`, each a whole number"],
+    evaluate: ({ at }, context) =>
       met(
-        citiesOf(context).some((city: City): boolean =>
-          isPosition(at)
-            ? city.tile().x() === at.x && city.tile().y() === at.y
-            : sameName(city.name(), String(name))
-        )
+        isPosition(at) &&
+          citiesOf(context).some(
+            (city: City): boolean =>
+              city.tile().x() === at.x && city.tile().y() === at.y
+          )
       ),
   },
   {
@@ -301,6 +299,16 @@ export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
     check: nestedConditions,
     evaluate: (condition, context) =>
       met(progressOfEach(condition, context).some(isMet)),
+  },
+  {
+    name: 'counted',
+    parameters: ['target'],
+    check: ({ target }) =>
+      isCount(target) ? [] : ['needs `target`, a whole number above nought'],
+    evaluate: ({ target }, context) => ({
+      current: context.count(),
+      target: target as number,
+    }),
   },
 ];
 

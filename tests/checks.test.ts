@@ -61,12 +61,12 @@ describe('checkDefinitions', (): void => {
     expect(
       problemsWith({ id: 'a', condition: { type: 'wonders-built', count: 1 } })
     ).eql([
-      "the objective 'a': its condition is of the type 'wonders-built', which nothing loaded here has registered (there are: advance-known, all-of, any-of, cities-owned, city-held, gold-held, players-met, tiles-seen, units-owned, year-reached)",
+      "the objective 'a': its condition is of the type 'wonders-built', which nothing loaded here has registered (there are: advance-known, all-of, any-of, cities-owned, city-held, counted, gold-held, players-met, tiles-seen, units-owned, year-reached)",
     ]);
     expect(
       problemsWith({ id: 'a', condition: good, failsWhen: { type: 'never' } })
     ).eql([
-      "the objective 'a': its `failsWhen` is of the type 'never', which nothing loaded here has registered (there are: advance-known, all-of, any-of, cities-owned, city-held, gold-held, players-met, tiles-seen, units-owned, year-reached)",
+      "the objective 'a': its `failsWhen` is of the type 'never', which nothing loaded here has registered (there are: advance-known, all-of, any-of, cities-owned, city-held, counted, gold-held, players-met, tiles-seen, units-owned, year-reached)",
     ]);
   });
 
@@ -128,17 +128,15 @@ describe('checkDefinitions', (): void => {
       '(gold-held) needs `count`, a whole number above nought',
     ]);
     expect(said({ type: 'city-held' })).eql([
-      "(city-held) needs one of `name`, the city's name, and `at`, its tile's `x` and `y`",
-    ]);
-    expect(said({ type: 'city-held', name: 'Ye', at: { x: 1, y: 1 } })).length(
-      1
-    );
-    expect(said({ type: 'city-held', name: ' ' })).eql([
-      "(city-held) needs `name` to be the city's name",
+      "(city-held) needs `at`, the city's tile: `x` and `y`, each a whole number",
     ]);
     expect(said({ type: 'city-held', at: { x: 1 } })).eql([
-      '(city-held) needs `at` to be a tile: `x` and `y`, each a whole number',
+      "(city-held) needs `at`, the city's tile: `x` and `y`, each a whole number",
     ]);
+    expect(said({ type: 'counted' })).eql([
+      '(counted) needs `target`, a whole number above nought',
+    ]);
+    expect(said({ type: 'counted', target: 3 })).eql([]);
     expect(said({ type: 'city-held', at: { x: 4, y: 2 } })).eql([]);
     expect(said({ type: 'advance-known' })).eql([
       "(advance-known) needs `advance`, an advance's class name",
@@ -183,10 +181,11 @@ describe('checkDefinitions', (): void => {
     expect(
       problemsWith({
         id: 'a',
-        condition: { type: 'city-held', name: 'Ye', att: { x: 1, y: 1 } },
+        // A city is found by its tile alone: its name can be changed.
+        condition: { type: 'city-held', name: 'Ye', at: { x: 1, y: 1 } },
       })
     ).eql([
-      "the objective 'a': its condition (city-held) has `att`, which it doesn't take (it takes: `name`, `at`)",
+      "the objective 'a': its condition (city-held) has `name`, which it doesn't take (it takes: `at`)",
     ]);
     // A type that doesn't say what it takes is let through.
     expect(
@@ -214,7 +213,7 @@ describe('checkDefinitions', (): void => {
       })
     ).eql([
       "the objective 'a': its condition: condition 2 of its `conditions` (gold-held) needs `count`, a whole number above nought",
-      "the objective 'a': its condition: condition 3 of its `conditions`: condition 1 of its `conditions` is of the type 'no-such', which nothing loaded here has registered (there are: advance-known, all-of, any-of, cities-owned, city-held, gold-held, players-met, tiles-seen, units-owned, year-reached)",
+      "the objective 'a': its condition: condition 3 of its `conditions`: condition 1 of its `conditions` is of the type 'no-such', which nothing loaded here has registered (there are: advance-known, all-of, any-of, cities-owned, city-held, counted, gold-held, players-met, tiles-seen, units-owned, year-reached)",
       "the objective 'a': its condition: condition 3 of its `conditions`: condition 2 of its `conditions` is not a condition: an object with a `type`, the name of a condition type",
     ]);
   });
@@ -274,6 +273,14 @@ describe('checkDefinitions', (): void => {
     expect(Date.now() - started).below(1000);
   });
 
+  it('should say that a group which is not a name is none', (): void => {
+    expect(problemsWith({ id: 'a', group: 'story', condition: good })).eql([]);
+    expect(problemsWith({ id: 'a', group: ' ', condition: good })).eql([
+      "the objective 'a': its `group` is not a name",
+    ]);
+    expect(problemsWith({ id: 'a', group: 7, condition: good })).length(1);
+  });
+
   it('should say what is wrong with a reward', (): void => {
     const said = (reward: unknown): string[] =>
       problemsWith({ id: 'a', condition: good, reward });
@@ -321,7 +328,7 @@ describe('checkDefinitions', (): void => {
         title: 'Take Ye',
       })
     ).eql([
-      "the objective 'a' has `require`, `title`, which an objective doesn't have (it has: `id`, `condition`, `requires`, `reward`, `endsGame`, `failsWhen`)",
+      "the objective 'a' has `require`, `title`, which an objective doesn't have (it has: `id`, `group`, `condition`, `requires`, `reward`, `endsGame`, `failsWhen`)",
     ]);
   });
 

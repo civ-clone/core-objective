@@ -19,9 +19,6 @@ const isA = (value, name) => {
     return false;
 };
 exports.isA = isA;
-// As core-civilization's `CityNameRegistry` compares names: two that differ only in case are one name to a player.
-const collator = new Intl.Collator('en', { sensitivity: 'accent' });
-const sameName = (a, b) => collator.compare(a.trim(), b.trim()) === 0;
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 const isCount = (value) => Number.isInteger(value) && value > 0;
 const isText = (value) => typeof value === 'string' && value.trim() !== '';
@@ -59,7 +56,7 @@ const progressOfEach = (condition, context) => (Array.isArray(condition.conditio
  * | `type` | Parameters | Met when the player… |
  * | - | - | - |
  * | `cities-owned` | `count` | has that many cities |
- * | `city-held` | `name`, or `at: { x, y }` | has the city of that name, or the city on that tile |
+ * | `city-held` | `at: { x, y }` | has the city on that tile |
  * | `tiles-seen` | `count` | has seen that many tiles |
  * | `advance-known` | `advance` (a class name) | has discovered it |
  * | `players-met` | `count`, or `civilization` (a class name) | has met that many other players, or that one |
@@ -68,6 +65,7 @@ const progressOfEach = (condition, context) => (Array.isArray(condition.conditio
  * | `units-owned` | `unit` (a class name), `count` (1 without) | has that many units of that class, or of one that extends it |
  * | `all-of` | `conditions` | meets every one of them |
  * | `any-of` | `conditions` | meets one of them |
+ * | `counted` | `target` | has had that much counted towards the objective, by `advanceObjective` |
  */
 exports.CONDITION_TYPES = [
     {
@@ -81,19 +79,13 @@ exports.CONDITION_TYPES = [
     },
     {
         name: 'city-held',
-        parameters: ['name', 'at'],
-        check: ({ name, at }) => (name === undefined) === (at === undefined)
-            ? [
-                "needs one of `name`, the city's name, and `at`, its tile's `x` and `y`",
-            ]
-            : name !== undefined && !isText(name)
-                ? ["needs `name` to be the city's name"]
-                : at !== undefined && !isPosition(at)
-                    ? ['needs `at` to be a tile: `x` and `y`, each a whole number']
-                    : [],
-        evaluate: ({ name, at }, context) => met(citiesOf(context).some((city) => isPosition(at)
-            ? city.tile().x() === at.x && city.tile().y() === at.y
-            : sameName(city.name(), String(name)))),
+        // By its tile and never its name: a city can be renamed, by whoever holds it, to anything.
+        parameters: ['at'],
+        check: ({ at }) => isPosition(at)
+            ? []
+            : ["needs `at`, the city's tile: `x` and `y`, each a whole number"],
+        evaluate: ({ at }, context) => met(isPosition(at) &&
+            citiesOf(context).some((city) => city.tile().x() === at.x && city.tile().y() === at.y)),
     },
     {
         name: 'tiles-seen',
@@ -186,6 +178,15 @@ exports.CONDITION_TYPES = [
         parameters: ['conditions'],
         check: nestedConditions,
         evaluate: (condition, context) => met(progressOfEach(condition, context).some(isMet)),
+    },
+    {
+        name: 'counted',
+        parameters: ['target'],
+        check: ({ target }) => isCount(target) ? [] : ['needs `target`, a whole number above nought'],
+        evaluate: ({ target }, context) => ({
+            current: context.count(),
+            target: target,
+        }),
     },
 ];
 exports.default = exports.CONDITION_TYPES;

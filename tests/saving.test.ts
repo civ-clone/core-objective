@@ -1,4 +1,5 @@
 import {
+  advanceObjective,
   assignObjectives,
   defineObjectives,
   evaluateObjectives,
@@ -12,10 +13,33 @@ import TurnStart from '@civ-clone/core-player/Rules/TurnStart';
 import { gameForLoad } from '@civ-clone/core-save-game/gameForLoad';
 import { hydrate } from '@civ-clone/core-save-game/hydrate';
 import { save } from '@civ-clone/core-save-game/save';
-import setUp, { STORY, Writing, reload, warnings } from './lib/setUp';
+import setUp, {
+  assignAll,
+  STORY,
+  Writing,
+  reload,
+  warnings,
+} from './lib/setUp';
 import Game from '@civ-clone/core-game/Game';
+import { ObjectiveDefinition } from '../ObjectiveDefinition';
+import Player from '@civ-clone/core-player/Player';
+import { runInNewContext } from 'vm';
+import { setFlagsFromString } from 'v8';
 import PlayerObjective, { playerObjectives } from '../PlayerObjective';
 import { expect } from 'chai';
+
+// The collector, asked for by name, or `null` where this Node won't hand it over.
+const collector = (): (() => void) | null => {
+  try {
+    setFlagsFromString('--expose-gc');
+
+    const collect = runInNewContext('gc');
+
+    return typeof collect === 'function' ? collect : null;
+  } catch {
+    return null;
+  }
+};
 
 const story = (game: Game): void => defineObjectives(game, ...STORY),
   // A record as a save has it.
@@ -30,7 +54,7 @@ describe('saving', (): void => {
   it('should hold only each record’s objective id, player, status, turns and last progress', async (): Promise<void> => {
     const { city, game, turn, wei } = await setUp(story);
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
     city(wei, 1, 1, 'Ye');
     turn();
 
@@ -45,6 +69,7 @@ describe('saving', (): void => {
     expect(file.registries['core-objective:player-objectives']).length(3);
     expect(saved(file, 'story/take-ye').state).eql({
       _completedTurn: 1,
+      _count: 0,
       _current: 1,
       _endingOwed: false,
       _failedTurn: null,
@@ -56,14 +81,14 @@ describe('saving', (): void => {
     });
     // Nothing of a definition: no condition, reward or ending.
     expect(JSON.stringify(file)).not.match(
-      /city-held|cities-owned|story-told|"gold"/
+      /city-held|cities-owned|story-told|"gold"|"group"|"story"/
     );
   });
 
   it('should load a save made part way through a chain exactly as it was', async (): Promise<void> => {
     const { city, game, shu, turn, wei } = await setUp(story);
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
     assignObjectives(shu, game, ['story/take-ye']);
     city(wei, 1, 1, 'Ye');
     city(wei, 3, 3, 'Luoyang');
@@ -109,7 +134,7 @@ describe('saving', (): void => {
   it('should go on with the chain once loaded, as the game it was saved from would', async (): Promise<void> => {
     const { city, game, turn, wei } = await setUp(story);
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
     city(wei, 1, 1, 'Ye');
     city(wei, 3, 3, 'Luoyang');
     city(wei, 5, 5, 'Xuchang');
@@ -132,7 +157,7 @@ describe('saving', (): void => {
   it('should complete an objective once across a save made in the turn it was completed in', async (): Promise<void> => {
     const { city, game, gold, told, turn, wei } = await setUp(story);
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
     city(wei, 1, 1, 'Ye');
     turn();
 
@@ -143,7 +168,7 @@ describe('saving', (): void => {
 
     // The same turn, checked again as a host might on a load, and then the turns after.
     evaluateObjectives(loaded.wei, loaded.game);
-    assignObjectives(loaded.wei, loaded.game);
+    assignAll(loaded.wei, loaded.game);
     loaded.turn();
     loaded.turn();
 
@@ -161,7 +186,7 @@ describe('saving', (): void => {
     const { city, game, turn, wei } = await setUp(story);
     let loaded: ReturnType<typeof reload> | undefined;
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
     city(wei, 1, 1, 'Ye');
     turn();
     city(wei, 3, 3, 'Luoyang');
@@ -192,7 +217,7 @@ describe('saving', (): void => {
     const ending = (game: Game): void =>
         defineObjectives(game, {
           id: 'the-end',
-          condition: { type: 'city-held', name: 'Ye' },
+          condition: { type: 'city-held', at: { x: 1, y: 1 } },
           endsGame: { reason: 'ye-taken' },
         }),
       { city, game, turn, wei } = await setUp(ending);
@@ -205,7 +230,7 @@ describe('saving', (): void => {
         })
       )
     );
-    assignObjectives(wei, game);
+    assignAll(wei, game);
     city(wei, 1, 1, 'Ye');
     turn();
 
@@ -224,7 +249,7 @@ describe('saving', (): void => {
   it('should take over a game made with `gameForLoad`, which shares the first game’s rules', async (): Promise<void> => {
     const { city, game, shu, wei } = await setUp(story);
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
     assignObjectives(shu, game, ['story/take-ye']);
 
     const ye = city(shu, 1, 1, 'Ye'),
@@ -281,18 +306,18 @@ describe('saving', (): void => {
     const before = (game: Game): void =>
         defineObjectives(game, {
           id: 'take-ye',
-          condition: { type: 'city-held', name: 'Ye' },
+          condition: { type: 'city-held', at: { x: 1, y: 1 } },
         }),
       after = (game: Game): void =>
         defineObjectives(game, {
           id: 'take-ye',
-          condition: { type: 'city-held', name: 'Ye' },
+          condition: { type: 'city-held', at: { x: 1, y: 1 } },
           endsGame: { reason: 'ye-taken' },
           reward: { gold: 100 },
         }),
       { city, game, turn, wei } = await setUp(before);
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
     city(wei, 1, 1, 'Ye');
     turn();
 
@@ -305,17 +330,163 @@ describe('saving', (): void => {
     expect(loaded.gold(loaded.wei).value()).equal(0);
   });
 
+  it('should save what was counted towards an objective, and go on counting once loaded', async (): Promise<void> => {
+    const battles = (game: Game): void =>
+        defineObjectives(game, {
+          id: 'win-three-battles',
+          condition: { type: 'counted', target: 3 },
+        }),
+      { game, wei } = await setUp(battles);
+
+    assignAll(wei, game);
+    advanceObjective(wei, game, 'win-three-battles', 2);
+
+    const loaded = reload(game, battles);
+
+    expect(saved(loaded.file, 'win-three-battles').state._count).equal(2);
+    expect(playerObjectivesOf(loaded.wei, loaded.game)[0].progress).eql({
+      current: 2,
+      target: 3,
+    });
+
+    advanceObjective(loaded.wei, loaded.game, 'win-three-battles');
+
+    expect(loaded.told.map(({ what }) => what)).eql([
+      'completed:win-three-battles',
+    ]);
+  });
+
+  it('should hand a rule the game an objective was completed in, of two that share their rules', async (): Promise<void> => {
+    const install = (game: Game): void => {
+        defineObjectives(game, ...STORY, {
+          id: 'bonus',
+          condition: { type: 'cities-owned', count: 1 },
+        });
+        // A plugin's rule, made once: it goes by the game it is handed, and not the one it was made with.
+        game.rules.register(
+          new ObjectiveCompleted(
+            new Effect(
+              (
+                playerObjective: PlayerObjective,
+                definition: ObjectiveDefinition,
+                player: Player,
+                happenedIn: Game
+              ): void => {
+                seen.push([definition.id, player, happenedIn]);
+
+                if (definition.id === 'story/take-ye') {
+                  assignObjectives(player, happenedIn, ['bonus']);
+                }
+              }
+            )
+          )
+        );
+      },
+      seen: [string, Player, Game][] = [],
+      { city, game, shu, wei } = await setUp(install);
+
+    assignObjectives(wei, game, { group: 'story' });
+
+    const ye = city(shu, 1, 1, 'Ye'),
+      file = save(game, { name: 'test', createdAt: 0 }),
+      loaded = gameForLoad(game);
+
+    registerObjectives(loaded);
+    // The plugin's own registration again, on the game made to load into: what it already has is passed over.
+    defineObjectives(loaded, ...STORY);
+    hydrate(file, loaded);
+
+    const [loadedWei] = loaded.players.entries();
+
+    loaded.cities
+      .entries()
+      .find((loadedCity) => loadedCity.id() === ye.id())!
+      .capture(loadedWei);
+    loaded.turn.increment();
+    loaded.rules.process(TurnStart, loadedWei);
+
+    expect(
+      seen.map(([id, player, happenedIn]) => [id, player, happenedIn])
+    ).eql([
+      ['story/take-ye', loadedWei, loaded],
+      ['bonus', loadedWei, loaded],
+    ]);
+    expect(
+      playerObjectivesOf(loadedWei, loaded).map(({ id, status }) => [
+        id,
+        status,
+      ])
+    ).eql([
+      ['story/take-ye', 'complete'],
+      ['story/three-cities', 'active'],
+      ['story/writing', 'locked'],
+      ['bonus', 'complete'],
+    ]);
+    // Nothing of it went into the game it was made from.
+    expect(playerObjectivesOf(wei, game).map(({ id }) => id)).eql(
+      STORY.map(({ id }) => id)
+    );
+    expect(playerObjectivesOf(wei, game)[0].status).equal('active');
+  });
+
+  it('should let go of a game made to load into once nothing else uses it', async function (): Promise<void> {
+    const collect = collector();
+
+    if (collect === null) {
+      this.skip();
+    }
+
+    const { game, wei } = await setUp(story);
+
+    assignAll(wei, game);
+
+    // Made, registered and loaded into where nothing outside can keep hold of it.
+    const made = (): WeakRef<Game> => {
+        const loaded = gameForLoad(game);
+
+        registerObjectives(loaded);
+        hydrate(save(game, { name: 'test', createdAt: 0 }), loaded);
+
+        expect(playerObjectivesOf(loaded.players.entries()[0], loaded)).length(
+          3
+        );
+
+        return new WeakRef(loaded);
+      },
+      held = made(),
+      // One never registered for objectives: if this isn't let go either, something else holds such a game.
+      plain = ((): WeakRef<Game> => new WeakRef(gameForLoad(game)))();
+
+    for (let tries = 0; tries < 10 && held.deref() !== undefined; tries++) {
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      collect!();
+    }
+
+    expect(plain.deref(), 'a game with no objectives').undefined;
+    expect(held.deref(), 'a game registered for objectives').undefined;
+
+    // The game it was made from is still checked by the rule they shared.
+    game.cities;
+    game.turn.increment();
+    game.rules.process(TurnStart, wei);
+
+    expect(playerObjectivesOf(wei, game)[0].progress).eql({
+      current: 0,
+      target: 1,
+    });
+  });
+
   it('should keep, and not check, a record whose objective nothing loaded defines, warning once and never throwing', async (): Promise<void> => {
     const { city, game, shu, wei } = await setUp((game: Game): void => {
       story(game);
       defineObjectives(game, {
         id: 'dropped/hold-ye',
-        condition: { type: 'city-held', name: 'Ye' },
+        condition: { type: 'city-held', at: { x: 1, y: 1 } },
         reward: { gold: 500 },
       });
     });
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
 
     const ye = city(shu, 1, 1, 'Ye');
 
@@ -331,7 +502,7 @@ describe('saving', (): void => {
     const warned = warnings((): void => {
       loaded.turn();
       loaded.turn();
-      assignObjectives(loaded.wei, loaded.game);
+      assignAll(loaded.wei, loaded.game);
     });
 
     expect(warned).length(1);
@@ -376,7 +547,7 @@ describe('saving', (): void => {
 
     // And it can be given them from then on.
     loaded.turn();
-    assignObjectives(loaded.wei, loaded.game);
+    assignAll(loaded.wei, loaded.game);
 
     expect(loaded.told.map(({ what }) => what)).eql([
       'completed:story/take-ye',

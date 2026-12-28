@@ -14,14 +14,14 @@ import setUp, {
   Writing,
   warnings,
 } from './lib/setUp';
-import CONDITION_TYPES from '../conditions';
+import CONDITION_TYPES, { ObjectiveConditionType } from '../conditions';
 import Game from '@civ-clone/core-game/Game';
 import Player from '@civ-clone/core-player/Player';
 import PlayerTreasury from '@civ-clone/core-treasury/PlayerTreasury';
 import { expect } from 'chai';
 
 describe('the condition types', (): void => {
-  it('should be the ten every game has', (): void => {
+  it('should be the eleven every game has', (): void => {
     expect(CONDITION_TYPES.map(({ name }) => name)).eql([
       'cities-owned',
       'city-held',
@@ -33,6 +33,7 @@ describe('the condition types', (): void => {
       'units-owned',
       'all-of',
       'any-of',
+      'counted',
     ]);
   });
 
@@ -61,26 +62,34 @@ describe('the condition types', (): void => {
     expect(evaluateCondition(condition, wei, game).current).equal(1);
   });
 
-  it('should find a city by its name, whatever its case, or by its tile, for `city-held`', async (): Promise<void> => {
+  it('should find a city by its tile, whatever it is called, for `city-held`', async (): Promise<void> => {
     const { city, game, shu, wei } = await setUp(),
-      named = { type: 'city-held', name: 'ye' },
       placed = { type: 'city-held', at: { x: 4, y: 2 } };
 
-    expect(evaluateCondition(named, wei, game)).eql({ current: 0, target: 1 });
+    expect(evaluateCondition(placed, wei, game)).eql({ current: 0, target: 1 });
 
-    const ye = city(shu, 4, 2, 'Ye');
+    const ye = city(shu, 4, 2, 'Ye'),
+      elsewhere = city(wei, 6, 6, 'Luoyang');
 
-    expect(evaluateCondition(named, wei, game).current).equal(0);
     expect(evaluateCondition(placed, wei, game).current).equal(0);
-    expect(evaluateCondition(named, shu, game).current).equal(1);
+    expect(evaluateCondition(placed, shu, game).current).equal(1);
+
+    // Calling another city by its name gets nobody anywhere, and nor does renaming it away.
+    elsewhere.setName('Ye');
+    ye.setName('Nowhere');
+
+    expect(evaluateCondition(placed, wei, game).current).equal(0);
     expect(evaluateCondition(placed, shu, game).current).equal(1);
 
     // Taken, it is the taker's, and no longer the loser's.
     ye.capture(wei);
 
-    expect(evaluateCondition(named, wei, game)).eql({ current: 1, target: 1 });
-    expect(evaluateCondition(placed, wei, game).current).equal(1);
-    expect(evaluateCondition(named, shu, game).current).equal(0);
+    expect(evaluateCondition(placed, wei, game)).eql({ current: 1, target: 1 });
+    expect(evaluateCondition(placed, shu, game).current).equal(0);
+
+    ye.destroy(null);
+
+    expect(evaluateCondition(placed, wei, game).current).equal(0);
   });
 
   it('should count the tiles a player has seen, for `tiles-seen`', async (): Promise<void> => {
@@ -242,7 +251,7 @@ describe('the condition types', (): void => {
           type: 'any-of',
           conditions: [
             { type: 'gold-held', count: 1000 },
-            { type: 'city-held', name: 'Ye' },
+            { type: 'city-held', at: { x: 5, y: 5 } },
           ],
         },
       ],
@@ -274,7 +283,8 @@ describe('the condition types', (): void => {
             {
               type: name,
               count: 1,
-              name: 'Ye',
+              at: { x: 0, y: 0 },
+              target: 1,
               advance: 'Writing',
               unit: 'Junk',
               year: 5000,
@@ -293,11 +303,11 @@ describe('the condition types', (): void => {
 });
 
 describe('a condition type of another package’s', (): void => {
-  const populous = {
+  const populous: ObjectiveConditionType = {
     name: 'citizens',
-    check: ({ count }: { count?: unknown }): string[] =>
+    check: ({ count }): string[] =>
       Number.isInteger(count) ? [] : ['needs `count`, a whole number'],
-    evaluate: ({ count }: { count?: unknown }) => ({
+    evaluate: ({ count }) => ({
       current: 7,
       target: count as number,
     }),
@@ -329,15 +339,37 @@ describe('a condition type of another package’s', (): void => {
     );
   });
 
+  it('should be registered under its owner’s name, and again as it is without a word', async (): Promise<void> => {
+    const { game, wei } = await setUp(),
+      mine = { ...populous, name: 'my-plugin:citizens' };
+
+    registerConditionType(game, mine);
+    // The same again: itself, or another object with the same functions.
+    registerConditionType(game, mine, { ...mine });
+
+    expect(
+      conditionTypes(game).filter(({ name }) => name === 'my-plugin:citizens')
+    ).length(1);
+    expect(
+      evaluateCondition({ type: 'my-plugin:citizens', count: 9 }, wei, game)
+    ).eql({ current: 7, target: 9 });
+    // Another under the name is still refused.
+    expect(() =>
+      registerConditionType(game, {
+        ...mine,
+        evaluate: () => ({ current: 0, target: 1 }),
+      })
+    ).throw(TypeError, /'my-plugin:citizens' is already registered/);
+  });
+
   it('should be refused a name already taken, or no name or no way to be read', async (): Promise<void> => {
     const { game } = await setUp();
 
     registerConditionType(game, populous);
 
-    expect(() => registerConditionType(game, populous)).throw(
-      TypeError,
-      /'citizens' is already registered/
-    );
+    expect(() =>
+      registerConditionType(game, { ...populous, parameters: ['count'] })
+    ).throw(TypeError, /'citizens' is already registered/);
     expect(() =>
       registerConditionType(game, { ...populous, name: 'cities-owned' })
     ).throw(TypeError, /'cities-owned' is already registered/);

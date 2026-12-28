@@ -3,9 +3,10 @@ import {
   assignObjectives,
   defineObjectives,
   getAdditionalData,
+  objectiveDefinition,
   playerObjectivesOf,
 } from '../objectives';
-import setUp, { STORY } from './lib/setUp';
+import setUp, { assignAll, STORY } from './lib/setUp';
 import Game from '@civ-clone/core-game/Game';
 import Player from '@civ-clone/core-player/Player';
 import { expect } from 'chai';
@@ -21,14 +22,16 @@ describe('what a client is sent', (): void => {
   it('should be each objective’s id, status, progress, requirements, reward, ending and turns, as plain data', async (): Promise<void> => {
     const { city, game, turn, wei } = await setUp(story);
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
     city(wei, 1, 1, 'Ye');
     turn();
 
     expect(objectivesIn(game, wei)).eql([
       {
         id: 'story/take-ye',
+        group: 'story',
         status: 'complete',
+        condition: { type: 'city-held', at: { x: 1, y: 1 } },
         progress: { current: 1, target: 1 },
         requires: [],
         reward: { gold: 100 },
@@ -38,7 +41,9 @@ describe('what a client is sent', (): void => {
       },
       {
         id: 'story/three-cities',
+        group: 'story',
         status: 'active',
+        condition: { type: 'cities-owned', count: 3 },
         progress: { current: 1, target: 3 },
         requires: ['story/take-ye'],
         reward: { gold: 50 },
@@ -48,7 +53,9 @@ describe('what a client is sent', (): void => {
       },
       {
         id: 'story/writing',
+        group: 'story',
         status: 'locked',
+        condition: { type: 'advance-known', advance: 'Writing' },
         progress: { current: 0, target: 0 },
         requires: ['story/three-cities'],
         reward: null,
@@ -99,7 +106,7 @@ describe('what a client is sent', (): void => {
   it('should be read from the records, without checking anything again', async (): Promise<void> => {
     const { city, game, wei } = await setUp(story);
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
     city(wei, 1, 1, 'Ye');
 
     // Met since the last check, which is the next turn's to notice.
@@ -116,15 +123,23 @@ describe('what a client is sent', (): void => {
   it('should hand out copies: changing what was sent changes no definition', async (): Promise<void> => {
     const { game, wei } = await setUp(story);
 
-    assignObjectives(wei, game);
+    assignAll(wei, game);
 
     const [, second] = playerObjectivesOf(wei, game);
 
     second.requires.push('made-up');
     second.reward!.gold = 1;
+    second.condition.count = 1;
 
-    expect(STORY[1].requires).eql(['story/take-ye']);
-    expect(STORY[1].reward).eql({ gold: 50 });
+    // What the game goes by, and not what was handed to it, which is a copy apart already.
+    expect(objectiveDefinition(game, 'story/three-cities')).eql(STORY[1]);
+    expect(playerObjectivesOf(wei, game)[1]).include({
+      id: 'story/three-cities',
+    });
+    expect(playerObjectivesOf(wei, game)[1].condition).eql({
+      type: 'cities-owned',
+      count: 3,
+    });
   });
 
   it('should be one key on `Player`, for a host to register where it reads its own', (): void => {

@@ -13,6 +13,7 @@ import { defineExtension } from '@civ-clone/core-game/Extension';
  */
 export class PlayerObjective extends DataObject {
   private _completedTurn: number | null = null;
+  private _count: number = 0;
   private _current: number = 0;
   private _endingOwed: boolean = false;
   private _failedTurn: number | null = null;
@@ -36,6 +37,19 @@ export class PlayerObjective extends DataObject {
       'progress',
       'status'
     );
+  }
+
+  /** Adds `by` to its count (`count()`). */
+  addCount(by: number): void {
+    this._count = this.count() + by;
+  }
+
+  /**
+   * What a plugin has counted towards it with `advanceObjective`: battles won, say. A `counted` condition reads it.
+   *  Nought until something is counted.
+   */
+  count(): number {
+    return this._count ?? 0;
   }
 
   /** Becomes `active`, from `locked`: what it requires is complete. */

@@ -8,6 +8,11 @@ export type ConditionContext = {
   player: Player;
   /** How far along another condition is for the same player, for a type made of other conditions (`all-of`). */
   evaluate(condition: ObjectiveCondition): ObjectiveProgress;
+  /**
+   * What has been counted towards the objective being checked (`advanceObjective`): nought for a condition read on
+   *  its own, with no objective.
+   */
+  count(): number;
   /** The treasury the player's gold is in (`registerObjectives`' `gold`), or `null` when they have none. */
   treasury(): PlayerTreasury | null;
 };
@@ -24,7 +29,10 @@ export type ConditionCheck = {
  *  `registerConditionType`.
  */
 export type ObjectiveConditionType = {
-  /** Lower-case words joined by hyphens: `cities-owned`. */
+  /**
+   * Lower-case words joined by hyphens (`cities-owned`), after its owner's name and a `:` for a package's own
+   *  (`my-plugin:turns-played`), so two packages can't meet on a name.
+   */
   name: string;
   /**
    * The parameters a condition of this type takes, besides its `type`. Given them, a condition with any other is
@@ -58,7 +66,7 @@ export declare const isA: (value: unknown, name: string) => boolean;
  * | `type` | Parameters | Met when the player… |
  * | - | - | - |
  * | `cities-owned` | `count` | has that many cities |
- * | `city-held` | `name`, or `at: { x, y }` | has the city of that name, or the city on that tile |
+ * | `city-held` | `at: { x, y }` | has the city on that tile |
  * | `tiles-seen` | `count` | has seen that many tiles |
  * | `advance-known` | `advance` (a class name) | has discovered it |
  * | `players-met` | `count`, or `civilization` (a class name) | has met that many other players, or that one |
@@ -67,6 +75,7 @@ export declare const isA: (value: unknown, name: string) => boolean;
  * | `units-owned` | `unit` (a class name), `count` (1 without) | has that many units of that class, or of one that extends it |
  * | `all-of` | `conditions` | meets every one of them |
  * | `any-of` | `conditions` | meets one of them |
+ * | `counted` | `target` | has had that much counted towards the objective, by `advanceObjective` |
  */
 export declare const CONDITION_TYPES: readonly ObjectiveConditionType[];
 export default CONDITION_TYPES;

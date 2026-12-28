@@ -45,15 +45,22 @@ import { Gold } from '@civ-clone/civ1-treasury/Yields';
 import Seated from '@civ-clone/civ1-player/Rules/Seated';
 import { Wei } from './Civilizations';
 
+// Cities by their tiles on the scenario's map: a city can be renamed, by whoever holds it, to anything.
+const YE = { x: 41, y: 12 },
+  JIANYE = { x: 52, y: 27 },
+  CHENGDU = { x: 18, y: 30 };
+
 export const WEI: ObjectiveDefinition[] = [
   {
     id: 'three-kingdoms:wei/take-ye',
-    condition: { type: 'city-held', name: 'Ye' },
+    group: 'three-kingdoms:wei',
+    condition: { type: 'city-held', at: YE },
     reward: { gold: 150 },
   },
   {
     id: 'three-kingdoms:wei/cross-the-river',
-    condition: { type: 'city-held', name: 'Jianye' },
+    group: 'three-kingdoms:wei',
+    condition: { type: 'city-held', at: JIANYE },
     // Locked until Ye is held.
     requires: ['three-kingdoms:wei/take-ye'],
     // The fleet burns at the Red Cliffs.
@@ -61,10 +68,11 @@ export const WEI: ObjectiveDefinition[] = [
   },
   {
     id: 'three-kingdoms:wei/unite-the-realm',
+    group: 'three-kingdoms:wei',
     condition: {
       type: 'all-of',
       conditions: [
-        { type: 'city-held', name: 'Chengdu' },
+        { type: 'city-held', at: CHENGDU },
         { type: 'cities-owned', count: 12 },
       ],
     },
@@ -86,16 +94,19 @@ export const registerStory = (game: Game): void => {
       new Effect((world, players) =>
         players
           .filter((player) => player.civilization() instanceof Wei)
-          .forEach((player) => assignObjectives(player, game))
+          .forEach((player) =>
+            assignObjectives(player, game, { group: 'three-kingdoms:wei' })
+          )
       )
     )
   );
 };
 ```
 
-`assignObjectives(player, game)` sets the player every objective defined in the game. Give it ids to set only some:
-`assignObjectives(player, game, ['three-kingdoms:wei/unite-the-realm'])` sets that one and everything it requires,
-however indirectly. An objective the player already has is left as it is, so it is safe to call again.
+`assignObjectives(player, game, { group })` sets the player every objective defined with that `group`, and
+`assignObjectives(player, game, ['three-kingdoms:wei/unite-the-realm'])` the ones listed. Either way everything they
+require comes with them, however indirectly. There is no assigning everything defined in the game: another plugin's
+objectives are another story. An objective the player already has is left as it is, so it is safe to call again.
 
 A step is `locked` until every objective in its `requires` is complete. If one of them fails, it stays locked: give
 the story another way on with an `ObjectiveFailed` rule that assigns something else.
@@ -107,6 +118,7 @@ The same thing on any map, with nothing at the end of it:
 ```ts
 export const TUTORIAL: ObjectiveDefinition[] = [
   { id: 'tutorial/found-a-city', condition: { type: 'cities-owned', count: 1 } },
+  // (each with `group: 'tutorial'`, left out here)
   {
     id: 'tutorial/explore',
     condition: { type: 'tiles-seen', count: 30 },
@@ -136,6 +148,7 @@ export const TUTORIAL: ObjectiveDefinition[] = [
 | Key | What it is |
 | - | - |
 | `id` | Unique in the game, and what a save names the objective by, so it can't change once a save has it. Lower-case words and digits joined by `-`, `.`, `:` or `/` |
+| `group` | Optional: a name for the objectives that go together, to assign them by |
 | `condition` | What completes it: `{ type, …parameters }`, plain data |
 | `requires` | Ids of the objectives that must be complete first |
 | `reward` | What completing it gives, once: `{ gold }`, a whole number above nought. Gold is the only reward so far |
@@ -150,7 +163,7 @@ so changing a definition afterwards changes nothing.
 | `type` | Parameters | Met when the player… |
 | - | - | - |
 | `cities-owned` | `count` | has that many cities |
-| `city-held` | `name`, or `at: { x, y }` | has the city of that name (whatever its case), or the city on that tile |
+| `city-held` | `at: { x, y }` | has the city on that tile. By its tile and never its name: anyone can rename a city |
 | `tiles-seen` | `count` | has seen that many tiles |
 | `advance-known` | `advance` | has discovered it |
 | `players-met` | `count`, or `civilization` | has met that many other players, or the player of that civilization |
@@ -159,6 +172,7 @@ so changing a definition afterwards changes nothing.
 | `units-owned` | `unit`, `count` (1 without) | has that many units of that class, or of a class that extends it |
 | `all-of` | `conditions` | meets every one of them. Its progress is how many are met |
 | `any-of` | `conditions` | meets one of them |
+| `counted` | `target` | has had that much counted towards the objective by `advanceObjective`: see below |
 
 An advance, a unit and a civilization are named by class name: the class's own (`Writing`), or the name a save has for
 it where that differs. Nothing checks that the name is in the game, as that depends on what else is loaded: a name
@@ -179,7 +193,7 @@ That is what a client shows as progress.
 import { registerConditionType } from '@civ-clone/core-objective';
 
 registerConditionType(game, {
-  name: 'turns-played',
+  name: 'my-plugin:turns-played',
   parameters: ['count'],
   check: ({ count }) =>
     Number.isInteger(count) ? [] : ['needs `count`, a whole number'],
@@ -190,11 +204,12 @@ registerConditionType(game, {
 });
 ```
 
-Register it before the definitions that use it. With `parameters`, a condition with any other key is refused, as the
+Name it after your plugin, `<owner>:<what>`, so no other package's meets it. Register it before the definitions that
+use it; the same type registered again does nothing. With `parameters`, a condition with any other key is refused, as the
 built-in types' are. `evaluate` reads the game and changes nothing. It may be called before
 the player has a world, research or a treasury, so read anything missing as nought. One that throws is read as not met,
-and warned of once. `context.evaluate(condition)` reads another condition, for a type made of others, and
-`context.treasury()` is the player's gold.
+and warned of once. `context.evaluate(condition)` reads another condition, for a type made of others,
+`context.treasury()` is the player's gold, and `context.count()` what has been counted towards the objective.
 
 ### Reacting to one
 
@@ -203,15 +218,53 @@ import { ObjectiveCompleted, ObjectiveFailed } from '@civ-clone/core-objective';
 
 game.rules.register(
   new ObjectiveCompleted(
-    new Effect((playerObjective, definition) => {
-      // playerObjective.player(), definition.id
+    new Effect((playerObjective, definition, player, game) => {
+      // definition.id, and the game it happened in
     })
   )
 );
 ```
 
-Each is processed once for each objective a player completes or fails. A rule may assign more objectives: they are
-checked as soon as every rule for this one is done.
+Each is processed once for each objective a player completes or fails. Use the `game` it is handed, and not one the
+rule was made with: a game made to load into shares its rules with the game it was made from. A rule may assign more
+objectives, to that player or another: they are checked once this objective is done with, its other rules and its
+ending included, so nothing is completed part way through a rule.
+
+### Things that happen, not things that are
+
+A condition is read from the game's state, and some tasks leave nothing there to read: "win three battles", "fortify
+a unit". For those there is `counted`, whose progress is a count kept on the player's record and saved with it, and
+`advanceObjective`, which a rule of your own calls as the thing happens:
+
+```ts
+defineObjectives(game, {
+  id: 'my-plugin:win-three-battles',
+  condition: { type: 'counted', target: 3 },
+});
+
+game.rules.register(
+  new Defeated(
+    new Effect((defeated, by) => {
+      advanceObjective(by.player(), game, 'my-plugin:win-three-battles');
+    })
+  )
+);
+```
+
+It counts only towards an objective the player has that is `active`, and checks their objectives at once. An
+objective has one count: every `counted` condition in it reads the same one.
+
+Objectives are otherwise checked at the start of a turn, so a city founded in a turn completes "found a city" at the
+start of the next. `evaluateObjectives(player, game)` checks at once, for a plugin to call after anything it wants
+noticed in the same turn:
+
+```ts
+game.rules.register(
+  new CityCreated(
+    new Effect((city) => evaluateObjectives(city.player(), game))
+  )
+);
+```
 
 ### Checking definitions in a plugin's tests
 
@@ -243,6 +296,7 @@ Records are kept in a registry of the game's own, the extension `core-objective:
     "_status": "active",
     "_current": 0,
     "_target": 1,
+    "_count": 0,
     "_completedTurn": null,
     "_failedTurn": null,
     "_rewardOwed": false,
@@ -269,7 +323,9 @@ gains nothing from a reward or an ending its definition was given since.
 A host loads a save into a game its plugins have just loaded into, as web-renderer does. A game made with
 core-save-game's `gameForLoad(game)` shares the first game's rules: call `registerObjectives(loaded)` before
 hydrating, and the rule and the `objectives` key they share read it for its own players, with the first game's
-definitions and condition types.
+definitions and condition types. A plugin's own `defineObjectives` and `registerConditionType` can run on it again:
+what it already has, exactly as it is, is passed over. The games that share rules are held weakly, and the rule holds
+none of them, so one that nothing else uses is let go. The rule finds a player's game by the game's `players`.
 
 Definitions, condition types and records are each game's own (`game.extension`, `game.classes`, `game.additionalData`
 and `game.rules`). Importing the package registers nothing, and a second game in the same process starts with none of
@@ -283,7 +339,9 @@ their objectives in the order they were assigned.
 ```ts
 type PlayerObjectiveData = {
   id: string; // what to word it by
+  group: string | null;
   status: 'locked' | 'active' | 'complete' | 'failed';
+  condition: { type: string; [parameter: string]: unknown }; // as defined, to say "30 tiles" from
   progress: { current: number; target: number }; // as last checked; 0 of 0 while locked
   requires: string[];
   reward: { gold?: number } | null;
@@ -309,13 +367,14 @@ Locked objectives are sent too, so a page can show what is to come or hide it.
 | `objectiveRuleIds(prefix?)` | That rule's id, to switch it off or replace it: `core-objective:player/turn-start/objectives` |
 | `defineObjectives(game, ...definitions)` | Defines objectives in a game, checked first |
 | `objectiveDefinitions(game)`, `objectiveDefinition(game, id)` | What is defined |
-| `assignObjectives(player, game, ids?)` | Sets a player objectives, with what they require, and checks them |
+| `assignObjectives(player, game, ids \| { group })`, `ObjectiveSelection` | Sets a player objectives, by id or by group, with what they require, and checks them |
+| `advanceObjective(player, game, id, by = 1)` | Counts towards a `counted` objective, and checks at once |
 | `evaluateObjectives(player, game)` | Checks a player's objectives now |
-| `evaluateCondition(condition, player, game)` | How far along a condition is for a player. Never throws |
+| `evaluateCondition(condition, player, game, playerObjective?)` | How far along a condition is for a player; the record gives a `counted` condition its count. Never throws |
 | `registerConditionType(game, ...types)`, `conditionTypes(game)`, `CONDITION_TYPES` | A game's condition types, and the built-in ones |
 | `ObjectiveConditionType`, `ConditionContext`, `ConditionCheck` | What a condition type is, and what it is given |
 | `PlayerObjective`, `PlayerObjectiveRegistry`, `playerObjectives` | A player's record of an objective, the registry of them, and the extension a game keeps it as: `game.extension(playerObjectives)` |
-| `ObjectiveCompleted`, `ObjectiveFailed` | The rules processed as an objective is completed or failed |
+| `ObjectiveCompleted`, `ObjectiveFailed` | The rules processed as an objective is completed or failed, with the record, its definition, the player and the game |
 | `playerObjectivesOf(player, game)`, `PlayerObjectiveData`, `getAdditionalData(game)` | What a client is sent, and the `AdditionalData` that sends it |
 | `checkDefinitions(definitions, types?, known?)`, `assertDefinitions(…)`, `checkCondition(condition, what, types?)`, `ObjectiveError` | What is wrong with some definitions, with no game needed |
 | `goldTreasuryOf(player, game)`, `isA(value, name)` | The treasury gold is read from and paid into, and whether something's class goes by a name: for condition types |

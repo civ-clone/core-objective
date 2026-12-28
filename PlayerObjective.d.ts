@@ -11,6 +11,7 @@ import Player from '@civ-clone/core-player/Player';
  */
 export declare class PlayerObjective extends DataObject {
   private _completedTurn;
+  private _count;
   private _current;
   private _endingOwed;
   private _failedTurn;
@@ -20,6 +21,13 @@ export declare class PlayerObjective extends DataObject {
   private _status;
   private _target;
   constructor(player: Player, objective: string);
+  /** Adds `by` to its count (`count()`). */
+  addCount(by: number): void;
+  /**
+   * What a plugin has counted towards it with `advanceObjective`: battles won, say. A `counted` condition reads it.
+   *  Nought until something is counted.
+   */
+  count(): number;
   /** Becomes `active`, from `locked`: what it requires is complete. */
   activate(): void;
   /** Becomes `complete`, in `turn`, from `active`. Returns whether it did: `false` for one already over. */

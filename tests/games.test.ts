@@ -7,7 +7,7 @@ import {
   playerObjectivesOf,
   registerConditionType,
 } from '../objectives';
-import setUp, { STORY, warnings } from './lib/setUp';
+import setUp, { assignAll, STORY, warnings } from './lib/setUp';
 import CONDITION_TYPES from '../conditions';
 import Game from '@civ-clone/core-game/Game';
 import { playerObjectives } from '../PlayerObjective';
@@ -27,7 +27,7 @@ describe('two games in one process', (): void => {
       });
     });
 
-    assignObjectives(first.wei, first.game);
+    assignAll(first.wei, first.game);
     first.city(first.wei, 1, 1, 'Ye');
     first.turn();
 
@@ -57,9 +57,9 @@ describe('two games in one process', (): void => {
     // The same ids, asking for something else: each game goes by its own.
     defineObjectives(second.game, {
       id: 'story/take-ye',
-      condition: { type: 'city-held', name: 'Jianye' },
+      condition: { type: 'city-held', at: { x: 7, y: 7 } },
     });
-    assignObjectives(second.wei, second.game);
+    assignAll(second.wei, second.game);
     second.city(second.wei, 1, 1, 'Ye');
     second.turn();
     first.turn();
@@ -83,14 +83,23 @@ describe('two games in one process', (): void => {
     expect(first.game.extension(playerObjectives).entries()).length(4);
   });
 
-  it('should take one game’s players for no other’s: a player of another game has no objectives in this one', async (): Promise<void> => {
+  it('should tell each game’s rules of its own objectives alone', async (): Promise<void> => {
     const install = (game: Game): void => defineObjectives(game, ...STORY),
       first = await setUp(install),
       second = await setUp(install);
 
-    assignObjectives(first.wei, first.game);
+    assignObjectives(first.wei, first.game, { group: 'story' });
+    assignObjectives(second.wei, second.game, { group: 'story' });
+    second.city(second.wei, 1, 1, 'Ye');
+    first.turn();
+    second.turn();
 
-    expect(playerObjectivesOf(first.wei, second.game)).eql([]);
-    expect(second.game.extension(playerObjectives).entries()).eql([]);
+    expect(first.told).eql([]);
+    expect(first.gold(first.wei).value()).equal(0);
+    expect(playerObjectivesOf(first.wei, first.game)[0].status).equal('active');
+    expect(second.told).eql([
+      { what: 'completed:story/take-ye', player: second.wei },
+    ]);
+    expect(second.gold(second.wei).value()).equal(100);
   });
 });
