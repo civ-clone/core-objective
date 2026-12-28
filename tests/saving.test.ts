@@ -750,4 +750,84 @@ describe('saving', (): void => {
       target: 1,
     });
   });
+
+  it('should let a game made to load into define again an objective it started with, whose city has another id in the save', async (): Promise<void> => {
+    const story = (game: Game): void =>
+        defineObjectives(
+          game,
+          {
+            id: 'hold-ye',
+            condition: {
+              type: 'city-held',
+              city: cityIdAt(game, { x: 1, y: 1 })!,
+            },
+          },
+          { id: 'two-cities', condition: { type: 'cities-owned', count: 2 } }
+        ),
+      // A game saved earlier, where Ye has one id...
+      saved = await setUp(),
+      savedYe = saved.city(saved.shu, 1, 1, 'Ye');
+
+    story(saved.game);
+    assignAll(saved.wei, saved.game);
+
+    const file = JSON.parse(
+        JSON.stringify(save(saved.game, { name: 'test', createdAt: 0 }))
+      ),
+      // ...and the game running when it is loaded, where Ye has another.
+      running = await setUp();
+
+    running.city(running.wu, 6, 6, 'Wan');
+
+    const runningYe = running.city(running.shu, 1, 1, 'Ye');
+
+    story(running.game);
+
+    expect(runningYe.id()).not.equal(savedYe.id());
+
+    const loaded = gameForLoad(running.game);
+
+    registerObjectives(loaded);
+
+    // It starts with the running game's definition, Ye's id there and all.
+    expect(objectiveDefinitions(loaded)).eql(
+      objectiveDefinitions(running.game)
+    );
+
+    hydrate(file, loaded);
+    // The plugin again, once the save is in: the same objective, of the save's own Ye.
+    story(loaded);
+
+    expect(objectiveDefinitions(loaded).map(({ condition }) => condition)).eql([
+      { type: 'city-held', city: savedYe.id() },
+      { type: 'cities-owned', count: 2 },
+    ]);
+    // The running game's is as it was.
+    expect(objectiveDefinitions(running.game)[0].condition).eql({
+      type: 'city-held',
+      city: runningYe.id(),
+    });
+
+    const [loadedWei] = loaded.players.entries();
+
+    cityById(loaded, savedYe.id())!.capture(loadedWei);
+    loaded.turn.increment();
+    loaded.rules.process(TurnStart, loadedWei);
+
+    expect(statusesOf(loadedWei, loaded)).eql(['complete', 'active']);
+
+    // Defined there now, it is the game's own: another under its id is refused, as anywhere.
+    expect(() =>
+      defineObjectives(loaded, {
+        id: 'hold-ye',
+        condition: { type: 'city-held', city: runningYe.id() },
+      })
+    ).throw(/'hold-ye'.*already/s);
+    expect(() =>
+      defineObjectives(loaded, {
+        id: 'two-cities',
+        condition: { type: 'cities-owned', count: 3 },
+      })
+    ).throw(/'two-cities'.*already/s);
+  });
 });

@@ -51,6 +51,8 @@ export type ObjectiveOptions = {
 type Book = {
   conditionTypes: Map<string, ObjectiveConditionType>;
   definitions: Map<string, ObjectiveDefinition>;
+  // The ids of those it started with, from the game it was made to load a save of, and has not defined itself.
+  inherited: Set<string>;
   gold: typeof Yield | null;
   prefix: string | undefined;
   registered: boolean;
@@ -114,6 +116,7 @@ const bookOf = (game: Game): Book => {
         ])
       ),
       definitions: new Map(),
+      inherited: new Set(),
       gold: null,
       prefix: undefined,
       registered: false,
@@ -221,9 +224,12 @@ export const objectiveDefinition = (
  *  has), and an `ObjectiveError` with every problem is thrown if any is found, with none of them defined. So register
  *  a condition type of your own before the definitions that use it.
  *
- * A definition the game already has, exactly as it is, is passed over, so this can run again in a game made to load
- *  into, which starts with the definitions of the game it was made from. A different one under an id already taken
- *  is refused.
+ * A definition the game already has, exactly as it is, is passed over, so this can run again. A different one under
+ *  an id already taken is refused.
+ *
+ * A game made to load into starts with the definitions of the game it was made from, and those are only a start:
+ *  defining one of them again, differently, takes its place. It has to be so for one that names a city (`city-held`),
+ *  whose id in the save being loaded need not be its id in the game that was running.
  */
 export const defineObjectives = (
   game: Game,
@@ -231,13 +237,28 @@ export const defineObjectives = (
 ): void => {
   const book = bookOf(game),
     types = [...book.conditionTypes.values()],
-    known = [...book.definitions.keys()];
+    offered = new Set(
+      Array.isArray(definitions)
+        ? definitions.map((definition: ObjectiveDefinition) => definition?.id)
+        : []
+    ),
+    // One it only started with gives way to one defined here.
+    known = [...book.definitions.keys()].filter(
+      (id: string): boolean => !(book.inherited.has(id) && offered.has(id))
+    );
 
   if (Array.isArray(definitions)) {
     definitions = definitions.filter((definition: ObjectiveDefinition) => {
       const existing = book.definitions.get(definition?.id);
 
-      return existing === undefined || !sameData(existing, definition);
+      if (existing !== undefined && sameData(existing, definition)) {
+        // Its own from here on.
+        book.inherited.delete(definition.id);
+
+        return false;
+      }
+
+      return true;
     });
   }
 
@@ -263,6 +284,7 @@ export const defineObjectives = (
 
   copies.forEach((definition: ObjectiveDefinition): void => {
     book.definitions.set(definition.id, definition);
+    book.inherited.delete(definition.id);
   });
 };
 
@@ -769,6 +791,11 @@ export function advanceObjective(
 const described = (condition: ObjectiveCondition, game: Game): any => {
   const copy = JSON.parse(JSON.stringify(condition));
 
+  // Something a type of a plugin's own let through that is no condition: sent as it is.
+  if (typeof copy !== 'object' || copy === null) {
+    return copy;
+  }
+
   if (copy.type === 'city-held') {
     copy.name = cityById(game, copy.city)?.name() ?? null;
   }
@@ -811,7 +838,8 @@ export type PlayerObjectiveData = {
 
 /**
  * `player`'s objectives as their client is sent them, in the order they were assigned. Read from the records and the
- *  definitions, and never from the game, so it is quick however often it is asked: the progress is the last check's.
+ *  definitions, and nothing is checked again: the progress is the last check's. The one thing read from the game is
+ *  the name of a `city-held` condition's city.
  *  A record whose objective nothing loaded here defines is left out, as there is nothing to say of it.
  */
 export const playerObjectivesOf = (
@@ -921,6 +949,7 @@ export const registerObjectives = (
   from?.definitions.forEach((definition, id): void => {
     if (!book.definitions.has(id)) {
       book.definitions.set(id, definition);
+      book.inherited.add(id);
     }
   });
 

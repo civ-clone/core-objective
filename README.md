@@ -122,7 +122,8 @@ wait for their cities, as above, because a city's id is only known once the city
 from one new game to the next. Definitions aren't saved, so in a loaded game the plugin defines them again, after the
 save is loaded: `cityIdAt` gives the id of the first city ever founded on the tile, standing or destroyed, which is
 the city the scenario placed there, with the id it has always had. Until then the loaded records are kept as they
-are and not checked.
+are and not checked. Before any city has been founded on the tile `cityIdAt` gives `null`, and a definition with
+that for its `city` is refused: define only once the cities are placed.
 
 `assignObjectives(player, { group })` sets the player every objective defined with that `group`, and
 `assignObjectives(player, ['three-kingdoms:wei/unite-the-realm'])` the ones listed. Either way everything they
@@ -360,6 +361,9 @@ core-save-game's `gameForLoad(game)` shares the first game's rules: call `regist
 hydrating, and the rule and the `objectives` key they share read it for its own players, with the first game's
 definitions and condition types. A plugin's own `defineObjectives` and `registerConditionType` can run on it again:
 a definition it already has, exactly as it is, is passed over, and so is a condition type whose name it already has.
+A definition it only started with, from the first game, gives way to a different one defined in it under the same id:
+an objective that names a city has to be defined again after the save is loaded, as the city's id in the save need
+not be its id in the game that was running.
 The games objectives are registered in are held weakly, and the rule holds none of them, so one that nothing else uses
 is let go. The rule finds a player's game by the game's `players`, as `gameOf(player)` does for a plugin's own rules.
 
@@ -392,7 +396,8 @@ with: what its city is called at that moment, or was last called if it has been 
 is in the game. So a page can say "Hold Ye" of a city the player has never seen. It is the city's name and nothing
 else of it.
 
-Apart from that name, it is read from the records and never works anything out, so it is cheap however often a host asks. A player's data
+Apart from that name, it is read from the records and never checks anything again, so it is cheap however often a
+host asks. A player's data
 holds their own objectives and nobody else's. Who is sent a player's data in full is the host's to say: web-renderer
 sends other players as stand-ins with none of it, and sends a player a key of their own again when it changes if a UI
 package names it (`playerKeys: ['objectives']`).

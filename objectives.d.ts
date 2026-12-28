@@ -72,9 +72,12 @@ export declare const objectiveDefinition: (
  *  has), and an `ObjectiveError` with every problem is thrown if any is found, with none of them defined. So register
  *  a condition type of your own before the definitions that use it.
  *
- * A definition the game already has, exactly as it is, is passed over, so this can run again in a game made to load
- *  into, which starts with the definitions of the game it was made from. A different one under an id already taken
- *  is refused.
+ * A definition the game already has, exactly as it is, is passed over, so this can run again. A different one under
+ *  an id already taken is refused.
+ *
+ * A game made to load into starts with the definitions of the game it was made from, and those are only a start:
+ *  defining one of them again, differently, takes its place. It has to be so for one that names a city (`city-held`),
+ *  whose id in the save being loaded need not be its id in the game that was running.
  */
 export declare const defineObjectives: (
   game: Game,
@@ -199,7 +202,8 @@ export type PlayerObjectiveData = {
 };
 /**
  * `player`'s objectives as their client is sent them, in the order they were assigned. Read from the records and the
- *  definitions, and never from the game, so it is quick however often it is asked: the progress is the last check's.
+ *  definitions, and nothing is checked again: the progress is the last check's. The one thing read from the game is
+ *  the name of a `city-held` condition's city.
  *  A record whose objective nothing loaded here defines is left out, as there is nothing to say of it.
  */
 export declare const playerObjectivesOf: (

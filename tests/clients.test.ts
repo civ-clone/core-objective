@@ -204,6 +204,11 @@ describe('what a client is sent', (): void => {
       type: 'city-held',
       city: ye.id(),
     });
+    expect(objectiveDefinitions(game)[1].condition).eql({
+      type: 'all-of',
+      conditions,
+    });
+    expect(JSON.stringify(objectiveDefinitions(game))).not.include('"name"');
   });
 
   it('should be one key on `Player`, for a host to register where it reads its own', (): void => {
