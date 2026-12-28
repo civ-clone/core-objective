@@ -5,6 +5,7 @@ import {
 } from './checks';
 import CONDITION_TYPES, {
   ConditionContext,
+  cityById,
   ObjectiveConditionType,
 } from './conditions';
 import {
@@ -50,6 +51,8 @@ export type ObjectiveOptions = {
 type Book = {
   conditionTypes: Map<string, ObjectiveConditionType>;
   definitions: Map<string, ObjectiveDefinition>;
+  // The ids of those it started with, from the game it was made to load a save of, and has not defined itself.
+  inherited: Set<string>;
   gold: typeof Yield | null;
   prefix: string | undefined;
   registered: boolean;
@@ -113,6 +116,7 @@ const bookOf = (game: Game): Book => {
         ])
       ),
       definitions: new Map(),
+      inherited: new Set(),
       gold: null,
       prefix: undefined,
       registered: false,
@@ -220,9 +224,12 @@ export const objectiveDefinition = (
  *  has), and an `ObjectiveError` with every problem is thrown if any is found, with none of them defined. So register
  *  a condition type of your own before the definitions that use it.
  *
- * A definition the game already has, exactly as it is, is passed over, so this can run again in a game made to load
- *  into, which starts with the definitions of the game it was made from. A different one under an id already taken
- *  is refused.
+ * A definition the game already has, exactly as it is, is passed over, so this can run again. A different one under
+ *  an id already taken is refused.
+ *
+ * A game made to load into starts with the definitions of the game it was made from, and those are only a start:
+ *  defining one of them again, differently, takes its place. It has to be so for one that names a city (`city-held`),
+ *  whose id in the save being loaded need not be its id in the game that was running.
  */
 export const defineObjectives = (
   game: Game,
@@ -230,15 +237,32 @@ export const defineObjectives = (
 ): void => {
   const book = bookOf(game),
     types = [...book.conditionTypes.values()],
-    known = [...book.definitions.keys()];
+    // Those the game has as they are, which are passed over.
+    same = new Set<string>();
 
   if (Array.isArray(definitions)) {
     definitions = definitions.filter((definition: ObjectiveDefinition) => {
       const existing = book.definitions.get(definition?.id);
 
-      return existing === undefined || !sameData(existing, definition);
+      if (existing !== undefined && sameData(existing, definition)) {
+        same.add(definition.id);
+
+        return false;
+      }
+
+      return true;
     });
   }
+
+  // One the game only started with gives way to a different one defined here: the rest it has are taken.
+  const replaced = new Set<string>(
+      (Array.isArray(definitions) ? definitions : [])
+        .map((definition: ObjectiveDefinition): string => definition?.id)
+        .filter((id: string): boolean => book.inherited.has(id))
+    ),
+    known = [...book.definitions.keys()].filter(
+      (id: string): boolean => !replaced.has(id)
+    );
 
   assertDefinitions(definitions, types, known);
 
@@ -260,9 +284,37 @@ export const defineObjectives = (
 
   assertDefinitions(copies, types, known);
 
+  // Where one took another's place, what the game has may require it: everything together, as it would be, so that
+  //  no circle is made through the one replaced.
+  if (replaced.size > 0) {
+    const byId = new Map(
+      copies.map((copy: ObjectiveDefinition): [string, ObjectiveDefinition] => [
+        copy.id,
+        copy,
+      ])
+    );
+
+    assertDefinitions(
+      [
+        ...[...book.definitions.values()].map(
+          (existing: ObjectiveDefinition): ObjectiveDefinition =>
+            byId.get(existing.id) ?? existing
+        ),
+        ...copies.filter(
+          ({ id }: ObjectiveDefinition): boolean => !book.definitions.has(id)
+        ),
+      ],
+      types
+    );
+  }
+
+  // Nothing is changed before here: a call that throws leaves the game as it was.
   copies.forEach((definition: ObjectiveDefinition): void => {
     book.definitions.set(definition.id, definition);
+    book.inherited.delete(definition.id);
   });
+  // Offered here as they are, they are the game's own from here on.
+  same.forEach((id: string): boolean => book.inherited.delete(id));
 };
 
 /** The treasury `player`'s gold is in, or `null`: see `ObjectiveOptions.gold`. */
@@ -329,6 +381,8 @@ export const evaluateCondition = (
     evaluate: (nested: ObjectiveCondition): ObjectiveProgress =>
       evaluateCondition(nested, player, game, { playerObjective }),
     treasury: (): PlayerTreasury | null => goldTreasuryOf(player, game),
+    warn: (key: string, message: string): void =>
+      warnOnce(game, `condition:${type.name}:${key}`, message),
   };
 
   try {
@@ -760,6 +814,30 @@ export function advanceObjective(
   return true;
 }
 
+// A copy of `condition` for a client, saying what a page can't find for itself: the name of the city a `city-held`
+//  condition is about, as it is called now (its last name, once destroyed), or `null` where no such city is in the
+//  game. Its name and nothing else of it: the player may never have seen the city. Conditions held by it likewise.
+const described = (condition: ObjectiveCondition, game: Game): any => {
+  const copy = JSON.parse(JSON.stringify(condition));
+
+  // Something a type of a plugin's own let through that is no condition: sent as it is.
+  if (typeof copy !== 'object' || copy === null) {
+    return copy;
+  }
+
+  if (copy.type === 'city-held') {
+    copy.name = cityById(game, copy.city)?.name() ?? null;
+  }
+
+  if (Array.isArray(copy.conditions)) {
+    copy.conditions = copy.conditions.map((nested: ObjectiveCondition): any =>
+      described(nested, game)
+    );
+  }
+
+  return copy;
+};
+
 /** One of a player's objectives, as their client is sent it: plain data, enough to draw a list with no rules. */
 export type PlayerObjectiveData = {
   /** The definition's id, which a UI package words it by. */
@@ -767,7 +845,11 @@ export type PlayerObjectiveData = {
   /** The group it was defined with, or `null`. */
   group: string | null;
   status: ObjectiveStatus;
-  /** What completes it, as it was defined: its type and parameters, for a page to say "30 tiles" from. */
+  /**
+   * What completes it, as it was defined: its type and parameters, for a page to say "30 tiles" from. A `city-held`
+   *  condition, on its own or held by another, has a `name` besides: what its city is called now (what it was last
+   *  called, once destroyed), or `null` when no such city is in the game.
+   */
   condition: ObjectiveCondition;
   /** How far along it was when last checked: nought of nought for one that is `locked`. */
   progress: ObjectiveProgress;
@@ -785,7 +867,8 @@ export type PlayerObjectiveData = {
 
 /**
  * `player`'s objectives as their client is sent them, in the order they were assigned. Read from the records and the
- *  definitions, and never from the game, so it is quick however often it is asked: the progress is the last check's.
+ *  definitions, and nothing is checked again: the progress is the last check's. The one thing read from the game is
+ *  the name of a `city-held` condition's city.
  *  A record whose objective nothing loaded here defines is left out, as there is nothing to say of it.
  */
 export const playerObjectivesOf = (
@@ -809,7 +892,7 @@ export const playerObjectivesOf = (
           id: definition.id,
           group: definition.group ?? null,
           status: playerObjective.status(),
-          condition: JSON.parse(JSON.stringify(definition.condition)),
+          condition: described(definition.condition, game),
           progress: playerObjective.progress(),
           requires: [...(definition.requires ?? [])],
           reward:
@@ -895,6 +978,7 @@ export const registerObjectives = (
   from?.definitions.forEach((definition, id): void => {
     if (!book.definitions.has(id)) {
       book.definitions.set(id, definition);
+      book.inherited.add(id);
     }
   });
 

@@ -4,7 +4,8 @@ import {
   checkCondition,
   checkDefinitions,
 } from '../checks';
-import { STORY } from './lib/setUp';
+import { CITY_AT, STORY } from './lib/setUp';
+import CONDITION_TYPES from '../conditions';
 import { expect } from 'chai';
 
 const good = { type: 'cities-owned', count: 1 },
@@ -14,9 +15,11 @@ const good = { type: 'cities-owned', count: 1 },
 
 describe('checkDefinitions', (): void => {
   it('should find nothing wrong with objectives that can be used', (): void => {
-    expect(checkDefinitions(STORY)).eql([]);
+    expect(checkDefinitions(STORY, [...CONDITION_TYPES, CITY_AT])).eql([]);
     expect(checkDefinitions([])).eql([]);
-    expect(() => assertDefinitions(STORY)).not.throw();
+    expect(() =>
+      assertDefinitions(STORY, [...CONDITION_TYPES, CITY_AT])
+    ).not.throw();
   });
 
   it('should say that objectives which are not a list, or one which is not a description, can’t be read', (): void => {
@@ -128,16 +131,22 @@ describe('checkDefinitions', (): void => {
       '(gold-held) needs `count`, a whole number above nought',
     ]);
     expect(said({ type: 'city-held' })).eql([
-      "(city-held) needs `at`, the city's tile: `x` and `y`, each a whole number",
+      "(city-held) needs `city`, the city's id (`cityIdAt`)",
     ]);
-    expect(said({ type: 'city-held', at: { x: 1 } })).eql([
-      "(city-held) needs `at`, the city's tile: `x` and `y`, each a whole number",
+    expect(said({ type: 'city-held', city: 7 })).eql([
+      "(city-held) needs `city`, the city's id (`cityIdAt`)",
     ]);
+    expect(said({ type: 'city-held', city: 'City-1', orDestroyed: 'yes' })).eql(
+      ['(city-held) has an `orDestroyed` that is neither true nor false']
+    );
+    expect(said({ type: 'city-held', city: 'City-1', orDestroyed: true })).eql(
+      []
+    );
     expect(said({ type: 'counted' })).eql([
       '(counted) needs `count`, a whole number above nought',
     ]);
     expect(said({ type: 'counted', count: 3 })).eql([]);
-    expect(said({ type: 'city-held', at: { x: 4, y: 2 } })).eql([]);
+    expect(said({ type: 'city-held', city: 'City-1' })).eql([]);
     expect(said({ type: 'advance-known' })).eql([
       "(advance-known) needs `advance`, an advance's class name",
     ]);
@@ -181,11 +190,17 @@ describe('checkDefinitions', (): void => {
     expect(
       problemsWith({
         id: 'a',
-        // A city is found by its tile alone: its name can be changed.
-        condition: { type: 'city-held', name: 'Ye', at: { x: 1, y: 1 } },
+        // A city is found by its id alone: neither by its name, which can be changed, nor by its tile, where
+        //  another can be founded once it is destroyed.
+        condition: {
+          type: 'city-held',
+          city: 'City-1',
+          name: 'Ye',
+          at: { x: 1, y: 1 },
+        },
       })
     ).eql([
-      "the objective 'a': its condition (city-held) has `name`, which it doesn't take (it takes: `at`)",
+      "the objective 'a': its condition (city-held) has `name`, `at`, which it doesn't take (it takes: `city`, `orDestroyed`)",
     ]);
     // A type that doesn't say what it takes is let through.
     expect(

@@ -8,9 +8,11 @@ import {
   objectiveDefinition,
   objectiveDefinitions,
   objectiveRuleIds,
+  registerConditionType,
   registerObjectives,
 } from '../objectives';
 import setUp, {
+  CITY_AT,
   assignAll,
   FIRST_YEAR,
   STORY,
@@ -33,7 +35,11 @@ import PlayerObjective, { playerObjectives } from '../PlayerObjective';
 import TurnStart from '@civ-clone/core-player/Rules/TurnStart';
 import { expect } from 'chai';
 
-const story = (game: Game): void => defineObjectives(game, ...STORY),
+// On a game of `setUp`'s or a bare one, which hasn't the tests' own condition type yet.
+const story = (game: Game): void => {
+    registerConditionType(game, CITY_AT);
+    defineObjectives(game, ...STORY);
+  },
   statuses = (game: Game, player: Player): { [id: string]: string } =>
     Object.fromEntries(
       game
@@ -130,9 +136,10 @@ describe('defining', (): void => {
   it('should refuse a definition that can’t be copied as plain data, defining none of the list', (): void => {
     const game = new Game(),
       at: any = { x: 1, y: 1 },
-      holdsItself = { type: 'city-held', at };
+      holdsItself = { type: 'test:city-at', at };
 
     at.self = at;
+    registerConditionType(game, CITY_AT);
 
     expect(() =>
       defineObjectives(game, STORY[0], { id: 'round', condition: holdsItself })
@@ -148,7 +155,7 @@ describe('defining', (): void => {
     story(game);
     defineObjectives(game, {
       reward: { gold: 100 },
-      condition: { at: { y: 1, x: 1 }, type: 'city-held' },
+      condition: { at: { y: 1, x: 1 }, type: 'test:city-at' },
       group: 'story',
       id: 'story/take-ye',
     });
@@ -744,7 +751,7 @@ describe('checking', (): void => {
         game,
         {
           id: 'ye-in-time',
-          condition: { type: 'city-held', at: { x: 1, y: 1 } },
+          condition: { type: 'test:city-at', at: { x: 1, y: 1 } },
           failsWhen: { type: 'year-reached', year: FIRST_YEAR + 4 },
           reward: { gold: 100 },
         },
@@ -785,7 +792,7 @@ describe('checking', (): void => {
     const { city, game, told, turn, wei } = await setUp((game: Game): void =>
       defineObjectives(game, {
         id: 'ye-in-time',
-        condition: { type: 'city-held', at: { x: 1, y: 1 } },
+        condition: { type: 'test:city-at', at: { x: 1, y: 1 } },
         failsWhen: { type: 'year-reached', year: FIRST_YEAR },
       })
     );

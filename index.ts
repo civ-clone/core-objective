@@ -7,7 +7,7 @@ export {
   checkCondition,
   checkDefinitions,
 } from './checks';
-export { CONDITION_TYPES, isA } from './conditions';
+export { CONDITION_TYPES, cityById, cityIdAt, isA } from './conditions';
 export type {
   ConditionCheck,
   ConditionContext,
