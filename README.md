@@ -142,7 +142,8 @@ export const TUTORIAL: ObjectiveDefinition[] = [
 | `endsGame` | `{ reason }`: completing it ends the game for everyone, as core-turn-based-game's `endGame` does, for that reason (`GameResult#reason`, lower-case words joined by hyphens), which a host words as it does any other reason. The player who completed it is the winner, unless `winner: false`, when nobody is. A game that has already ended stays as it ended |
 | `failsWhen` | A condition that fails it while it is active. If this and `condition` are met at the same check, it is complete |
 
-Anything else on a definition is refused, so a slip (`require`) isn't passed over.
+Anything else on a definition is refused, so a slip (`require`) isn't passed over. `defineObjectives` keeps a copy,
+so changing a definition afterwards changes nothing.
 
 ### Conditions
 
@@ -166,7 +167,8 @@ nothing has is never met.
 A player has met another once there is anything between them in the game's `interactions`: a contact, a treaty, a talk.
 
 Gold is the player's treasury of the yield `registerObjectives` was given as `gold`. Without that it is their only
-treasury, and a player with several has none that this package can find, which it warns of.
+treasury, and a player with several has none that this package can find, which it warns of. A reward of gold for a
+player with no treasury yet is owed (`PlayerObjective#rewardOwed`), and given at a later check once they have one.
 
 Every condition answers with how far along it is, `{ current, target }`, and is met when `current` reaches `target`.
 That is what a client shows as progress.
@@ -240,7 +242,8 @@ Records are kept in a registry of the game's own, the extension `core-objective:
     "_current": 0,
     "_target": 1,
     "_completedTurn": null,
-    "_failedTurn": null
+    "_failedTurn": null,
+    "_rewardOwed": false
   }
 }
 ```
@@ -251,10 +254,17 @@ a save made before follows the new definition from its next check. What is alrea
 - A save made part way through a chain loads exactly as it was.
 - A save made in the turn an objective was completed in doesn't complete it again: its record says `complete` before
   the reward or any rule.
+- A save made between an objective's completion and the end of the game it brings (from inside an
+  `ObjectiveCompleted` rule, say) ends the game at its next check. So does a game where such a rule threw: the game is
+  ended all the same.
 - A record whose id nothing loaded defines any more is kept, not checked and not sent, with one warning. The next save
   still has it.
 - A save made before the game had objectives loads with none.
 - A save with records needs this package loaded to load at all, as any save with an extension's state does.
+
+A host loads a save into a game its plugins have just loaded into, as web-renderer does. A game made with
+core-save-game's `gameForLoad(game)` shares the first game's rules: call `registerObjectives(loaded)` before
+hydrating, and it takes over the rule and the `objectives` key, with the first game's definitions and condition types.
 
 Definitions, condition types and records are each game's own (`game.extension`, `game.classes`, `game.additionalData`
 and `game.rules`). Importing the package registers nothing, and a second game in the same process starts with none of

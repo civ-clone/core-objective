@@ -234,6 +234,21 @@ describe('checkDefinitions', (): void => {
     ]);
   });
 
+  it('should follow a long tangle of requirements quickly', (): void => {
+    // Each requires the two before it: walked afresh from each, the ways through double with every step.
+    const tangle = Array.from({ length: 200 }, (_, index) => ({
+        id: `step-${index}`,
+        condition: good,
+        requires: [index - 1, index - 2]
+          .filter((other) => other >= 0)
+          .map((other) => `step-${other}`),
+      })),
+      started = Date.now();
+
+    expect(checkDefinitions(tangle)).eql([]);
+    expect(Date.now() - started).below(1000);
+  });
+
   it('should say what is wrong with a reward', (): void => {
     const said = (reward: unknown): string[] =>
       problemsWith({ id: 'a', condition: good, reward });
@@ -264,6 +279,9 @@ describe('checkDefinitions', (): void => {
       "the objective 'a': its `endsGame` needs a `reason` of lower-case words joined by hyphens",
     ]);
     expect(said({ reason: 'Wei wins!' })).length(1);
+    expect(said({ reason: 'time-up', winnner: false })).eql([
+      "the objective 'a': its `endsGame` has `winnner`, and an ending has only `reason` and `winner`",
+    ]);
     expect(said({ reason: 'time-up', winner: 'nobody' })).eql([
       "the objective 'a': its `endsGame` has a `winner` that is neither `true` nor `false`",
     ]);

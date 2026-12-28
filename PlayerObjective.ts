@@ -17,6 +17,7 @@ export class PlayerObjective extends DataObject {
   private _failedTurn: number | null = null;
   private _objective: string;
   private _player: Player;
+  private _rewardOwed: boolean = false;
   private _status: ObjectiveStatus = 'locked';
   private _target: number = 0;
 
@@ -95,6 +96,19 @@ export class PlayerObjective extends DataObject {
   setProgress({ current, target }: ObjectiveProgress): void {
     this._current = current;
     this._target = target;
+  }
+
+  /**
+   * Whether its reward is still to be given: its player had nowhere to put it when it was completed. It is given at a
+   *  later check, once they have.
+   */
+  rewardOwed(): boolean {
+    return this._rewardOwed ?? false;
+  }
+
+  /** Notes whether its reward is still to be given. */
+  setRewardOwed(owed: boolean): void {
+    this._rewardOwed = owed;
   }
 
   status(): ObjectiveStatus {

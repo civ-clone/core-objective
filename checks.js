@@ -97,18 +97,23 @@ const checkCondition = (condition, what, types = conditions_1.default) => {
 };
 exports.checkCondition = checkCondition;
 // The first circle of requirements found from `id`, as the ids round it (the first again at the end), or `null`.
-const circleFrom = (id, requires, path = []) => {
+//  `clear` are the ids already known to lead to no circle, so each is walked once however many require it.
+const circleFrom = (id, requires, clear, path = []) => {
     var _a;
+    if (clear.has(id)) {
+        return null;
+    }
     const at = path.indexOf(id);
     if (at !== -1) {
         return [...path.slice(at), id];
     }
     for (const required of (_a = requires.get(id)) !== null && _a !== void 0 ? _a : []) {
-        const circle = circleFrom(required, requires, [...path, id]);
+        const circle = circleFrom(required, requires, clear, [...path, id]);
         if (circle !== null) {
             return circle;
         }
     }
+    clear.add(id);
     return null;
 };
 /**
@@ -205,16 +210,22 @@ const checkDefinitions = (definitions, types = conditions_1.default, known = [])
                 !REASON.test(endsGame.reason)) {
                 problems.push(`${the}: its \`endsGame\` needs a \`reason\` of lower-case words joined by hyphens`);
             }
-            else if (endsGame.winner !== undefined &&
-                typeof endsGame.winner !== 'boolean') {
-                problems.push(`${the}: its \`endsGame\` has a \`winner\` that is neither \`true\` nor \`false\``);
+            else {
+                const others = Object.keys(endsGame).filter((key) => !['reason', 'winner'].includes(key));
+                if (others.length > 0) {
+                    problems.push(`${the}: its \`endsGame\` has ${listed(others)}, and an ending has only \`reason\` and \`winner\``);
+                }
+                if (endsGame.winner !== undefined &&
+                    typeof endsGame.winner !== 'boolean') {
+                    problems.push(`${the}: its \`endsGame\` has a \`winner\` that is neither \`true\` nor \`false\``);
+                }
             }
         }
     });
     // Each circle once, whichever of its objectives it is found from.
-    const told = new Set();
+    const told = new Set(), clear = new Set();
     [...requires.keys()].forEach((id) => {
-        const circle = circleFrom(id, requires);
+        const circle = circleFrom(id, requires, clear);
         if (circle === null) {
             return;
         }

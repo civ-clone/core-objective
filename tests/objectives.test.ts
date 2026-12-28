@@ -84,8 +84,25 @@ describe('defining', (): void => {
       'story/writing',
       'tutorial/found-a-city',
     ]);
-    expect(objectiveDefinition(game, 'story/writing')).equal(STORY[2]);
+    expect(objectiveDefinition(game, 'story/writing')).eql(STORY[2]);
     expect(objectiveDefinition(game, 'story/no-such')).null;
+  });
+
+  it('should keep a copy, so changing what was handed in changes nothing that was checked', (): void => {
+    const game = new Game(),
+      definition: ObjectiveDefinition = {
+        id: 'a',
+        condition: { type: 'cities-owned', count: 1 },
+      };
+
+    defineObjectives(game, definition);
+    definition.condition.type = 'no-such-type';
+    definition.requires = ['a'];
+
+    expect(objectiveDefinition(game, 'a')).eql({
+      id: 'a',
+      condition: { type: 'cities-owned', count: 1 },
+    });
   });
 
   it('should define none of a list with a problem in it', (): void => {
@@ -468,23 +485,34 @@ describe('checking', (): void => {
     expect(told.map(({ what }) => what)).eql(['completed:ye-in-time']);
   });
 
-  it('should say once, and give nothing, when a reward’s player has no treasury', async (): Promise<void> => {
-    const { city, game, turn, wei } = await setUp(story);
+  it('should owe a reward whose player has no treasury yet, saying so once, and give it once they have', async (): Promise<void> => {
+    const { city, game, gold, told, turn, wei } = await setUp(story),
+      [treasury] = game.playerTreasuries.getByPlayer(wei);
 
-    game.playerTreasuries.unregister(...game.playerTreasuries.getByPlayer(wei));
+    game.playerTreasuries.unregister(treasury);
     assignObjectives(wei, game);
     city(wei, 1, 1, 'Ye');
 
     const warned = warnings((): void => {
-      turn();
-      turn();
-    });
+        turn();
+        turn();
+      }),
+      [first] = game.extension(playerObjectives).getByPlayer(wei);
 
     expect(warned).length(1);
     expect(warned[0]).match(
-      /the 100 gold for completing 'story\/take-ye' couldn't be given/
+      /the 100 gold for completing 'story\/take-ye' can't be given yet/
     );
-    expect(statuses(game, wei)['story/take-ye']).equal('complete');
+    expect(first.status()).equal('complete');
+    expect(first.rewardOwed()).true;
+
+    game.playerTreasuries.register(treasury);
+    turn();
+    turn();
+
+    expect(first.rewardOwed()).false;
+    expect(gold(wei).value()).equal(100);
+    expect(told.map(({ what }) => what)).eql(['completed:story/take-ye']);
   });
 });
 
@@ -528,6 +556,33 @@ describe('an objective that ends the game', (): void => {
     expect(
       told.map(({ what }) => what).filter((what) => /writing/.test(what))
     ).length(1);
+  });
+
+  it('should still end it when a rule for its completion throws', async (): Promise<void> => {
+    const { game, turn, wei } = await setUp((game: Game): void =>
+        defineObjectives(game, {
+          id: 'the-end',
+          condition: { type: 'year-reached', year: FIRST_YEAR },
+          endsGame: { reason: 'time-up' },
+        })
+      ),
+      results = over(game);
+
+    game.rules.register(
+      new ObjectiveCompleted(
+        new Effect((): void => {
+          throw new Error('a notice went wrong');
+        })
+      )
+    );
+    // Met as it is assigned.
+    expect(() => assignObjectives(wei, game)).throw('a notice went wrong');
+    expect(results).length(1);
+    expect(results[0].reason()).equal('time-up');
+
+    turn();
+
+    expect(results).length(1);
   });
 
   it('should end it with no winner where it says so, and leave a game already over as it ended', async (): Promise<void> => {

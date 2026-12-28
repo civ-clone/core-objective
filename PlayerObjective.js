@@ -17,6 +17,7 @@ class PlayerObjective extends DataObject_1.DataObject {
         this._completedTurn = null;
         this._current = 0;
         this._failedTurn = null;
+        this._rewardOwed = false;
         this._status = 'locked';
         this._target = 0;
         this._player = player;
@@ -73,6 +74,18 @@ class PlayerObjective extends DataObject_1.DataObject {
     setProgress({ current, target }) {
         this._current = current;
         this._target = target;
+    }
+    /**
+     * Whether its reward is still to be given: its player had nowhere to put it when it was completed. It is given at a
+     *  later check, once they have.
+     */
+    rewardOwed() {
+        var _a;
+        return (_a = this._rewardOwed) !== null && _a !== void 0 ? _a : false;
+    }
+    /** Notes whether its reward is still to be given. */
+    setRewardOwed(owed) {
+        this._rewardOwed = owed;
     }
     status() {
         var _a;

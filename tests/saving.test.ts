@@ -2,8 +2,16 @@ import {
   assignObjectives,
   defineObjectives,
   evaluateObjectives,
+  objectiveDefinitions,
   playerObjectivesOf,
+  registerObjectives,
 } from '../objectives';
+import Effect from '@civ-clone/core-rule/Effect';
+import ObjectiveCompleted from '../Rules/ObjectiveCompleted';
+import TurnStart from '@civ-clone/core-player/Rules/TurnStart';
+import { gameForLoad } from '@civ-clone/core-save-game/gameForLoad';
+import { hydrate } from '@civ-clone/core-save-game/hydrate';
+import { save } from '@civ-clone/core-save-game/save';
 import setUp, { STORY, Writing, reload, warnings } from './lib/setUp';
 import Game from '@civ-clone/core-game/Game';
 import PlayerObjective, { playerObjectives } from '../PlayerObjective';
@@ -41,6 +49,7 @@ describe('saving', (): void => {
       _failedTurn: null,
       _objective: 'story/take-ye',
       _player: { $ref: wei.id() },
+      _rewardOwed: false,
       _status: 'complete',
       _target: 1,
     });
@@ -158,11 +167,6 @@ describe('saving', (): void => {
     city(wei, 5, 5, 'Xuchang');
 
     // The earliest a save can see a completion: as its rule is processed, part way through the check.
-    const { default: ObjectiveCompleted } = await import(
-        '../Rules/ObjectiveCompleted'
-      ),
-      { default: Effect } = await import('@civ-clone/core-rule/Effect');
-
     game.rules.register(
       new ObjectiveCompleted(
         new Effect((): void => {
@@ -183,8 +187,87 @@ describe('saving', (): void => {
     ).eql(['complete', 'complete', 'active']);
   });
 
+  it('should end the game in a save made from inside the rule of the objective that ends it', async (): Promise<void> => {
+    const ending = (game: Game): void =>
+        defineObjectives(game, {
+          id: 'the-end',
+          condition: { type: 'city-held', name: 'Ye' },
+          endsGame: { reason: 'ye-taken' },
+        }),
+      { city, game, turn, wei } = await setUp(ending);
+    let loaded: ReturnType<typeof reload> | undefined;
+
+    game.rules.register(
+      new ObjectiveCompleted(
+        new Effect((): void => {
+          loaded = reload(game, ending);
+        })
+      )
+    );
+    assignObjectives(wei, game);
+    city(wei, 1, 1, 'Ye');
+    turn();
+
+    // The save has the record complete and no result yet: the game it came from ended a moment later.
+    expect(game.gameResult.get()!.reason()).equal('ye-taken');
+    expect(loaded!.game.gameResult.get()).null;
+
+    loaded!.turn();
+    loaded!.turn();
+
+    expect(loaded!.game.gameResult.get()!.reason()).equal('ye-taken');
+    expect(loaded!.game.gameResult.get()!.winner()).equal(loaded!.wei);
+    expect(loaded!.told).eql([]);
+  });
+
+  it('should take over a game made with `gameForLoad`, which shares the first game’s rules', async (): Promise<void> => {
+    const { city, game, shu, wei } = await setUp(story);
+
+    assignObjectives(wei, game);
+    assignObjectives(shu, game, ['story/take-ye']);
+
+    const ye = city(shu, 1, 1, 'Ye'),
+      file = save(game, { name: 'test', createdAt: 0 }),
+      loaded = gameForLoad(game);
+
+    // Its rule, class and key are the first game's already: this takes them over, with its definitions.
+    registerObjectives(loaded);
+    hydrate(file, loaded);
+
+    const [loadedWei, loadedShu] = loaded.players.entries();
+
+    expect(loaded.rules.entries()).length(game.rules.entries().length);
+    expect(loaded.additionalData.entries()).length(1);
+    expect(objectiveDefinitions(loaded).map(({ id }) => id)).eql(
+      STORY.map(({ id }) => id)
+    );
+    expect(playerObjectivesOf(loadedWei, loaded)).eql(
+      playerObjectivesOf(wei, game)
+    );
+    expect(
+      loadedWei.toPlainObject(undefined, loaded.additionalData).objects[
+        loadedWei.id()
+      ].objectives
+    ).eql(playerObjectivesOf(loadedWei, loaded));
+
+    loaded.cities
+      .entries()
+      .find((loadedCity) => loadedCity.id() === ye.id())!
+      .capture(loadedWei);
+    loaded.turn.increment();
+    loaded.rules.process(TurnStart, loadedWei);
+    loaded.rules.process(TurnStart, loadedShu);
+
+    expect(
+      playerObjectivesOf(loadedWei, loaded).map(({ status }) => status)
+    ).eql(['complete', 'active', 'locked']);
+    expect(playerObjectivesOf(loadedShu, loaded)[0].status).equal('active');
+    // The game it was made from is as it was.
+    expect(playerObjectivesOf(wei, game)[0].status).equal('active');
+  });
+
   it('should keep, and not check, a record whose objective nothing loaded defines, warning once and never throwing', async (): Promise<void> => {
-    const { city, game, turn, wei } = await setUp((game: Game): void => {
+    const { city, game, shu, wei } = await setUp((game: Game): void => {
       story(game);
       defineObjectives(game, {
         id: 'dropped/hold-ye',
@@ -195,10 +278,16 @@ describe('saving', (): void => {
 
     assignObjectives(wei, game);
 
+    const ye = city(shu, 1, 1, 'Ye');
+
     // The plugin's next version no longer has `dropped/hold-ye`.
     const loaded = reload(game, story);
 
-    city(wei, 1, 1, 'Ye');
+    // Met in the loaded game, where nothing defines it any more.
+    loaded.game.cities
+      .entries()
+      .find((loadedCity) => loadedCity.id() === ye.id())!
+      .capture(loaded.wei);
 
     const warned = warnings((): void => {
       loaded.turn();
@@ -217,7 +306,11 @@ describe('saving', (): void => {
 
     expect(record.status()).equal('active');
     expect(record.progress()).eql({ current: 0, target: 1 });
-    expect(loaded.told).eql([]);
+    // The story's own first step, which asks the same, is completed: the dropped one is passed over.
+    expect(loaded.told.map(({ what }) => what)).eql([
+      'completed:story/take-ye',
+    ]);
+    expect(loaded.gold(loaded.wei).value()).equal(100);
     // Not sent, as there is nothing to say of it, and kept by the next save.
     expect(playerObjectivesOf(loaded.wei, loaded.game).map(({ id }) => id)).eql(
       ['story/take-ye', 'story/three-cities', 'story/writing']

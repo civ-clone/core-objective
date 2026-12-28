@@ -15,6 +15,7 @@ export declare class PlayerObjective extends DataObject {
   private _failedTurn;
   private _objective;
   private _player;
+  private _rewardOwed;
   private _status;
   private _target;
   constructor(player: Player, objective: string);
@@ -35,6 +36,13 @@ export declare class PlayerObjective extends DataObject {
   progress(): ObjectiveProgress;
   /** Notes how far along it is, as it is checked. */
   setProgress({ current, target }: ObjectiveProgress): void;
+  /**
+   * Whether its reward is still to be given: its player had nowhere to put it when it was completed. It is given at a
+   *  later check, once they have.
+   */
+  rewardOwed(): boolean;
+  /** Notes whether its reward is still to be given. */
+  setRewardOwed(owed: boolean): void;
   status(): ObjectiveStatus;
 }
 export declare class PlayerObjectiveRegistry extends EntityRegistry<PlayerObjective> {

@@ -145,6 +145,10 @@ export declare const getAdditionalData: (game: Game) => AdditionalData[];
  *
  * All of it is the game's own: importing this package registers nothing, and one game's objectives, condition types
  *  and records are no other's.
+ *
+ * A game made to load into from another (core-save-game's `gameForLoad`) shares that game's rules, classes and data
+ *  keys. Register it too, before hydrating: it takes over the rule and the key, which then read it and not the game
+ *  it was made from, and it starts with that game's definitions, condition types and options.
  */
 export declare const registerObjectives: (
   game: Game,

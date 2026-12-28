@@ -51,11 +51,15 @@ type Book = {
   conditionTypes: Map<string, ObjectiveConditionType>;
   definitions: Map<string, ObjectiveDefinition>;
   gold: typeof Yield | null;
+  prefix: string | undefined;
   registered: boolean;
   warned: Set<string>;
 };
 
-const books = new WeakMap<Game, Book>();
+const books = new WeakMap<Game, Book>(),
+  // The game whose objectives a rule registry's rule checks: the last one registered with it. A game made to load
+  //  into (core-save-game's `gameForLoad`) shares the rules of the game it was made from, and takes them over.
+  owners = new WeakMap<object, Game>();
 
 // By game, and never shared: a second game in the same process starts with the built-in condition types and nothing
 //  else.
@@ -72,6 +76,7 @@ const bookOf = (game: Game): Book => {
       ),
       definitions: new Map(),
       gold: null,
+      prefix: undefined,
       registered: false,
       warned: new Set(),
     };
@@ -164,8 +169,9 @@ export const defineObjectives = (
     book.definitions.keys()
   );
 
+  // A copy, which is all plain data: changing what was handed in afterwards changes nothing that was checked.
   definitions.forEach((definition: ObjectiveDefinition): void => {
-    book.definitions.set(definition.id, definition);
+    book.definitions.set(definition.id, JSON.parse(JSON.stringify(definition)));
   });
 };
 
@@ -260,12 +266,15 @@ export const evaluateCondition = (
 const isMet = ({ current, target }: ObjectiveProgress): boolean =>
   current >= target;
 
+// Gives a reward, or notes it as owed where its player has nowhere to put it yet: it is given at a later check.
 const giveReward = (
   { gold }: ObjectiveReward,
   playerObjective: PlayerObjective,
   game: Game
 ): void => {
   if (gold === undefined) {
+    playerObjective.setRewardOwed(false);
+
     return;
   }
 
@@ -275,13 +284,33 @@ const giveReward = (
     warnOnce(
       game,
       `reward:${playerObjective.id()}`,
-      `the ${gold} gold for completing '${playerObjective.objective()}' couldn't be given: its player has no treasury for it.`
+      `the ${gold} gold for completing '${playerObjective.objective()}' can't be given yet: its player has no treasury for it. It is given once they have.`
     );
 
     return;
   }
 
+  // Before it is paid: nothing can come between the two, and a reward is never given twice.
+  playerObjective.setRewardOwed(false);
   treasury.add(gold);
+};
+
+const endFor = (
+  { endsGame }: ObjectiveDefinition,
+  player: Player,
+  game: Game
+): void => {
+  if (endsGame === undefined) {
+    return;
+  }
+
+  endGame(
+    endsGame.reason,
+    endsGame.winner === false ? null : player,
+    game.gameResult,
+    game.rules,
+    game.turn
+  );
 };
 
 /**
@@ -308,13 +337,29 @@ export const evaluateObjectives = (player: Player, game: Game): void => {
     registry
       .getByPlayer(player)
       .forEach((playerObjective: PlayerObjective): void => {
-        const status = playerObjective.status();
+        const status = playerObjective.status(),
+          definition = book.definitions.get(playerObjective.objective());
 
-        if (status === 'complete' || status === 'failed') {
+        if (status === 'failed') {
           return;
         }
 
-        const definition = book.definitions.get(playerObjective.objective());
+        if (status === 'complete') {
+          // What completing it left undone: a reward its player had no treasury for, and an ending that a rule's
+          //  error, or a save made from inside a rule, came before. `endGame` does nothing in a game with a result.
+          if (definition !== undefined) {
+            if (
+              playerObjective.rewardOwed() &&
+              definition.reward !== undefined
+            ) {
+              giveReward(definition.reward, playerObjective, game);
+            }
+
+            endFor(definition, player, game);
+          }
+
+          return;
+        }
 
         if (definition === undefined) {
           warnOnce(
@@ -354,19 +399,15 @@ export const evaluateObjectives = (player: Player, game: Game): void => {
           changed = true;
 
           if (definition.reward !== undefined) {
+            playerObjective.setRewardOwed(true);
             giveReward(definition.reward, playerObjective, game);
           }
 
-          game.rules.process(ObjectiveCompleted, playerObjective, definition);
-
-          if (definition.endsGame !== undefined) {
-            endGame(
-              definition.endsGame.reason,
-              definition.endsGame.winner === false ? null : player,
-              game.gameResult,
-              game.rules,
-              game.turn
-            );
+          try {
+            game.rules.process(ObjectiveCompleted, playerObjective, definition);
+          } finally {
+            // Whatever a rule threw, the game it should have ended is ended.
+            endFor(definition, player, game);
           }
 
           return;
@@ -500,17 +541,27 @@ export const playerObjectivesOf = (
     });
 };
 
+// The game to read for a rule or a key registered with `game`: whichever game last took over its rules.
+const ownerOf =
+  (game: Game): (() => Game) =>
+  (): Game =>
+    owners.get(game.rules) ?? game;
+
+const additionalDataFor = (current: () => Game): AdditionalData[] => [
+  new AdditionalData(
+    Player,
+    'objectives',
+    (player: Player): PlayerObjectiveData[] =>
+      playerObjectivesOf(player, current())
+  ),
+];
+
 /**
  * Each player's objectives as `objectives`, a key of that player's own data: `playerObjectivesOf`. A player's data
  *  holds their own and nobody else's. Who is sent a player's data in full is the host's to say.
  */
-export const getAdditionalData = (game: Game): AdditionalData[] => [
-  new AdditionalData(
-    Player,
-    'objectives',
-    (player: Player): PlayerObjectiveData[] => playerObjectivesOf(player, game)
-  ),
-];
+export const getAdditionalData = (game: Game): AdditionalData[] =>
+  additionalDataFor((): Game => game);
 
 /**
  * Objectives in `game`, once: a second call does nothing, so each plugin that has objectives can call it, and the
@@ -521,6 +572,10 @@ export const getAdditionalData = (game: Game): AdditionalData[] => [
  *
  * All of it is the game's own: importing this package registers nothing, and one game's objectives, condition types
  *  and records are no other's.
+ *
+ * A game made to load into from another (core-save-game's `gameForLoad`) shares that game's rules, classes and data
+ *  keys. Register it too, before hydrating: it takes over the rule and the key, which then read it and not the game
+ *  it was made from, and it starts with that game's definitions, condition types and options.
  */
 export const registerObjectives = (
   game: Game,
@@ -532,22 +587,56 @@ export const registerObjectives = (
     return;
   }
 
-  book.registered = true;
-  book.gold = gold ?? null;
+  const before = owners.get(game.rules),
+    from = before === undefined ? null : bookOf(before);
 
-  game.classes.register(PlayerObjective);
-  game.additionalData.register(...getAdditionalData(game));
-  game.rules.register(
-    new TurnStart(
-      objectiveRuleIds(prefix).turnStart,
-      turnStart,
-      new Criterion(
-        (player: Player): boolean =>
-          game.extension(playerObjectives).getByPlayer(player).length > 0
-      ),
-      new Effect((player: Player): void => evaluateObjectives(player, game))
-    )
-  );
+  book.registered = true;
+  book.gold = gold ?? from?.gold ?? null;
+  book.prefix = prefix ?? from?.prefix;
+
+  from?.conditionTypes.forEach((type, name): void => {
+    if (!book.conditionTypes.has(name)) {
+      book.conditionTypes.set(name, type);
+    }
+  });
+  from?.definitions.forEach((definition, id): void => {
+    if (!book.definitions.has(id)) {
+      book.definitions.set(id, definition);
+    }
+  });
+
+  owners.set(game.rules, game);
+
+  const current = ownerOf(game),
+    ruleId = objectiveRuleIds(book.prefix).turnStart;
+
+  if (game.classes.get('PlayerObjective') !== PlayerObjective) {
+    game.classes.register(PlayerObjective);
+  }
+
+  if (
+    !game.additionalData
+      .getByType(Player)
+      .some((additionalData): boolean => additionalData.key() === 'objectives')
+  ) {
+    game.additionalData.register(...additionalDataFor(current));
+  }
+
+  if (game.rules.getById(ruleId) === null) {
+    game.rules.register(
+      new TurnStart(
+        ruleId,
+        turnStart,
+        new Criterion(
+          (player: Player): boolean =>
+            current().extension(playerObjectives).getByPlayer(player).length > 0
+        ),
+        new Effect((player: Player): void =>
+          evaluateObjectives(player, current())
+        )
+      )
+    );
+  }
 };
 
 export default registerObjectives;

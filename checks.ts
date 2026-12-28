@@ -143,11 +143,17 @@ export const checkCondition = (
 };
 
 // The first circle of requirements found from `id`, as the ids round it (the first again at the end), or `null`.
+//  `clear` are the ids already known to lead to no circle, so each is walked once however many require it.
 const circleFrom = (
   id: string,
   requires: Map<string, string[]>,
+  clear: Set<string>,
   path: string[] = []
 ): string[] | null => {
+  if (clear.has(id)) {
+    return null;
+  }
+
   const at = path.indexOf(id);
 
   if (at !== -1) {
@@ -155,12 +161,14 @@ const circleFrom = (
   }
 
   for (const required of requires.get(id) ?? []) {
-    const circle = circleFrom(required, requires, [...path, id]);
+    const circle = circleFrom(required, requires, clear, [...path, id]);
 
     if (circle !== null) {
       return circle;
     }
   }
+
+  clear.add(id);
 
   return null;
 };
@@ -322,22 +330,37 @@ export const checkDefinitions = (
         problems.push(
           `${the}: its \`endsGame\` needs a \`reason\` of lower-case words joined by hyphens`
         );
-      } else if (
-        endsGame.winner !== undefined &&
-        typeof endsGame.winner !== 'boolean'
-      ) {
-        problems.push(
-          `${the}: its \`endsGame\` has a \`winner\` that is neither \`true\` nor \`false\``
+      } else {
+        const others = Object.keys(endsGame).filter(
+          (key: string): boolean => !['reason', 'winner'].includes(key)
         );
+
+        if (others.length > 0) {
+          problems.push(
+            `${the}: its \`endsGame\` has ${listed(
+              others
+            )}, and an ending has only \`reason\` and \`winner\``
+          );
+        }
+
+        if (
+          endsGame.winner !== undefined &&
+          typeof endsGame.winner !== 'boolean'
+        ) {
+          problems.push(
+            `${the}: its \`endsGame\` has a \`winner\` that is neither \`true\` nor \`false\``
+          );
+        }
       }
     }
   });
 
   // Each circle once, whichever of its objectives it is found from.
-  const told = new Set<string>();
+  const told = new Set<string>(),
+    clear = new Set<string>();
 
   [...requires.keys()].forEach((id: string): void => {
-    const circle = circleFrom(id, requires);
+    const circle = circleFrom(id, requires, clear);
 
     if (circle === null) {
       return;
