@@ -484,10 +484,19 @@ const described = (condition, game) => {
     }
     return copy;
 };
+// How far along each condition an `all-of` holds is, for the player whose record this is, while there is still
+//  something to do.
+const partsOf = ({ type, conditions }, playerObjective, game) => playerObjective.status() === 'active' &&
+    type === 'all-of' &&
+    Array.isArray(conditions)
+    ? conditions.map((condition) => (0, exports.evaluateCondition)(condition, playerObjective.player(), game, {
+        playerObjective,
+    }))
+    : [];
 /**
  * `player`'s objectives as their client is sent them, in the order they were assigned. Read from the records and the
- *  definitions, and nothing is checked again: the progress is the last check's. The one thing read from the game is
- *  the name of a `city-held` condition's city.
+ *  definitions, and nothing is checked again: the progress is the last check's. Two things are read from the game: the
+ *  name of a `city-held` condition's city, and how far along each part of an `all-of` is.
  *  A record whose objective nothing loaded here defines is left out, as there is nothing to say of it.
  */
 const playerObjectivesOf = (player, game) => {
@@ -508,6 +517,7 @@ const playerObjectivesOf = (player, game) => {
                 status: playerObjective.status(),
                 condition: described(definition.condition, game),
                 progress: playerObjective.progress(),
+                parts: partsOf(definition.condition, playerObjective, game),
                 requires: [...((_b = definition.requires) !== null && _b !== void 0 ? _b : [])],
                 reward: definition.reward === undefined ? null : { ...definition.reward },
                 endsGame: (_d = (_c = definition.endsGame) === null || _c === void 0 ? void 0 : _c.reason) !== null && _d !== void 0 ? _d : null,

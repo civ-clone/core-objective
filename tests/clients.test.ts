@@ -1,11 +1,13 @@
 import {
   PlayerObjectiveData,
+  advanceObjective,
   assignObjectives,
   defineObjectives,
   getAdditionalData,
   objectiveDefinition,
   objectiveDefinitions,
   playerObjectivesOf,
+  registerConditionType,
 } from '../objectives';
 import setUp, { assignAll, STORY, warnings } from './lib/setUp';
 import Game from '@civ-clone/core-game/Game';
@@ -34,6 +36,7 @@ describe('what a client is sent', (): void => {
         status: 'complete',
         condition: { type: 'test:city-at', at: { x: 1, y: 1 } },
         progress: { current: 1, target: 1 },
+        parts: [],
         requires: [],
         reward: { gold: 100 },
         endsGame: null,
@@ -46,6 +49,7 @@ describe('what a client is sent', (): void => {
         status: 'active',
         condition: { type: 'cities-owned', count: 3 },
         progress: { current: 1, target: 3 },
+        parts: [],
         requires: ['story/take-ye'],
         reward: { gold: 50 },
         endsGame: null,
@@ -58,6 +62,7 @@ describe('what a client is sent', (): void => {
         status: 'locked',
         condition: { type: 'advance-known', advance: 'Writing' },
         progress: { current: 0, target: 0 },
+        parts: [],
         requires: ['story/three-cities'],
         reward: null,
         endsGame: 'story-told',
@@ -119,6 +124,120 @@ describe('what a client is sent', (): void => {
       current: 0,
       target: 1,
     });
+  });
+
+  it('should say how far along each part of an `all-of` is, as the game stands, while there is something to do', async (): Promise<void> => {
+    const { city, game, shu, turn, wei } = await setUp(),
+      ye = city(shu, 1, 1, 'Ye'),
+      parts = () => objectivesIn(game, wei).map(({ parts }) => parts);
+
+    city(wei, 3, 3, 'Xu');
+
+    defineObjectives(
+      game,
+      {
+        id: 'both',
+        condition: {
+          type: 'all-of',
+          conditions: [
+            { type: 'cities-owned', count: 3 },
+            { type: 'city-held', city: ye.id(), orDestroyed: true },
+            { type: 'counted', count: 2 },
+          ],
+        },
+      },
+      {
+        id: 'either',
+        condition: {
+          type: 'any-of',
+          conditions: [{ type: 'city-held', city: ye.id() }],
+        },
+      },
+      {
+        id: 'after',
+        requires: ['both'],
+        condition: {
+          type: 'all-of',
+          conditions: [{ type: 'cities-owned', count: 9 }],
+        },
+      }
+    );
+    assignAll(wei, game);
+
+    // One for each condition, in order; none for an `any-of`, or one still locked.
+    expect(parts()).eql([
+      [
+        { current: 1, target: 3 },
+        { current: 0, target: 1 },
+        { current: 0, target: 2 },
+      ],
+      [],
+      [],
+    ]);
+
+    // Read as the game stands, with no check between, and with what was counted towards this one.
+    advanceObjective(wei, game, 'both');
+    ye.destroy(null);
+    city(wei, 5, 5, 'Runan');
+    expect(parts()[0]).eql([
+      { current: 2, target: 3 },
+      { current: 1, target: 1 },
+      { current: 1, target: 2 },
+    ]);
+    expect(objectivesIn(game, wei)[0].status).equal('active');
+
+    // Nothing left to do: none.
+    city(wei, 7, 7, 'Wancheng');
+    advanceObjective(wei, game, 'both');
+    turn();
+    expect(objectivesIn(game, wei)[0].status).equal('complete');
+    expect(parts()).eql([[], [], [{ current: 3, target: 9 }]]);
+  });
+
+  it('should say a part that can’t be read is not met, and none once the objective has failed', async (): Promise<void> => {
+    const { city, game, turn, wei } = await setUp();
+
+    registerConditionType(game, {
+      name: 'broken',
+      evaluate: () => {
+        throw new Error('broken');
+      },
+    });
+    defineObjectives(game, {
+      id: 'odd',
+      condition: {
+        type: 'all-of',
+        conditions: [
+          { type: 'broken' },
+          {
+            type: 'all-of',
+            conditions: [
+              { type: 'cities-owned', count: 1 },
+              { type: 'cities-owned', count: 2 },
+            ],
+          },
+        ],
+      },
+      failsWhen: { type: 'cities-owned', count: 2 },
+    });
+    city(wei, 1, 1, 'Ye');
+
+    const said = warnings((): void => {
+      assignAll(wei, game);
+      // One held by another is one part, with its own count.
+      expect(objectivesIn(game, wei)[0].parts).eql([
+        { current: 0, target: 1 },
+        { current: 1, target: 2 },
+      ]);
+      objectivesIn(game, wei);
+    });
+
+    expect(said).lengthOf(1);
+
+    city(wei, 3, 3, 'Xu');
+    turn();
+    expect(objectivesIn(game, wei)[0]).include({ status: 'failed' });
+    expect(objectivesIn(game, wei)[0].parts).eql([]);
   });
 
   it('should hand out copies: changing what was sent changes no definition', async (): Promise<void> => {
