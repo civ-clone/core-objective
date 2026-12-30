@@ -383,6 +383,7 @@ type PlayerObjectiveData = {
   status: 'locked' | 'active' | 'complete' | 'failed';
   condition: { type: string; [parameter: string]: unknown }; // as defined, to say "30 tiles" from
   progress: { current: number; target: number }; // as last checked; 0 of 0 while locked
+  parts: { current: number; target: number }[]; // of an active `all-of`, each condition's own
   requires: string[];
   reward: { gold?: number } | null;
   endsGame: string | null; // the reason the game ends for
@@ -396,9 +397,12 @@ with: what its city is called at that moment, or was last called if it has been 
 is in the game. So a page can say "Hold Ye" of a city the player has never seen. It is the city's name and nothing
 else of it.
 
-Apart from that name, it is read from the records and never checks anything again, so it is cheap however often a
-host asks. A player's data
-holds their own objectives and nobody else's. Who is sent a player's data in full is the host's to say: web-renderer
+An active objective whose condition is an `all-of` has `parts`: how far along each of its `conditions` is, in their
+order, so a page can tick each off on a line of its own ("2/3 cities", "Hold until 202") where `progress` only counts
+how many are met. Any other has none.
+
+That name and those parts are read from the game as it stands. The rest is read from the records, and nothing is
+checked again. A player's data holds their own objectives and nobody else's. Who is sent a player's data in full is the host's to say: web-renderer
 sends other players as stand-ins with none of it, and sends a player a key of their own again when it changes if a UI
 package names it (`playerKeys: ['objectives']`).
 

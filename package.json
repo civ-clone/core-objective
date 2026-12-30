@@ -1,6 +1,6 @@
 {
   "name": "@civ-clone/core-objective",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "Objectives for civ-clone: tasks a player is set, described as data (a condition read from the game's state, what must come first, a reward, whether completing it ends the game), checked at the start of each of their turns, saved with the game and sent to their client. It holds no game's own objectives and knows no rule set.",
   "main": "index.js",
   "types": "index.d.ts",

@@ -838,6 +838,24 @@ const described = (condition: ObjectiveCondition, game: Game): any => {
   return copy;
 };
 
+// How far along each condition an `all-of` holds is, for the player whose record this is, while there is still
+//  something to do.
+const partsOf = (
+  { type, conditions }: ObjectiveCondition,
+  playerObjective: PlayerObjective,
+  game: Game
+): ObjectiveProgress[] =>
+  playerObjective.status() === 'active' &&
+  type === 'all-of' &&
+  Array.isArray(conditions)
+    ? conditions.map(
+        (condition: ObjectiveCondition): ObjectiveProgress =>
+          evaluateCondition(condition, playerObjective.player(), game, {
+            playerObjective,
+          })
+      )
+    : [];
+
 /** One of a player's objectives, as their client is sent it: plain data, enough to draw a list with no rules. */
 export type PlayerObjectiveData = {
   /** The definition's id, which a UI package words it by. */
@@ -853,6 +871,11 @@ export type PlayerObjectiveData = {
   condition: ObjectiveCondition;
   /** How far along it was when last checked: nought of nought for one that is `locked`. */
   progress: ObjectiveProgress;
+  /**
+   * How far along each part is, for a list with each on its own line: for an `active` one whose condition is an
+   *  `all-of`, one for each of its `conditions`, in their order, read from the game as it stands. Empty for any other.
+   */
+  parts: ObjectiveProgress[];
   /** The ids of the objectives that must be complete first. */
   requires: string[];
   /** What completing it gives, or `null`. */
@@ -867,8 +890,8 @@ export type PlayerObjectiveData = {
 
 /**
  * `player`'s objectives as their client is sent them, in the order they were assigned. Read from the records and the
- *  definitions, and nothing is checked again: the progress is the last check's. The one thing read from the game is
- *  the name of a `city-held` condition's city.
+ *  definitions, and nothing is checked again: the progress is the last check's. Two things are read from the game: the
+ *  name of a `city-held` condition's city, and how far along each part of an `all-of` is.
  *  A record whose objective nothing loaded here defines is left out, as there is nothing to say of it.
  */
 export const playerObjectivesOf = (
@@ -894,6 +917,7 @@ export const playerObjectivesOf = (
           status: playerObjective.status(),
           condition: described(definition.condition, game),
           progress: playerObjective.progress(),
+          parts: partsOf(definition.condition, playerObjective, game),
           requires: [...(definition.requires ?? [])],
           reward:
             definition.reward === undefined ? null : { ...definition.reward },
