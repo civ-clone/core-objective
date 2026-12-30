@@ -56,6 +56,13 @@ export type ObjectiveDefinition = {
    *  are met at the same check, it is complete.
    */
   failsWhen?: ObjectiveCondition;
+  /**
+   * Failing it ends the game, for everyone, and its player hasn't won it: nobody is the winner, so there is only a
+   *  `reason` to give. It needs a `failsWhen`.
+   */
+  failureEndsGame?: {
+    reason: string;
+  };
 };
 /**
  * How a player stands with an objective:

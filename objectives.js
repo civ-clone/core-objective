@@ -265,6 +265,13 @@ const endFor = ({ endsGame }, player, game) => {
     }
     (0, endGame_1.default)(endsGame.reason, endsGame.winner === false ? null : player, game.gameResult, game.rules, game.turn);
 };
+// Nobody wins by failing.
+const endForFailure = ({ failureEndsGame }, game) => {
+    if (failureEndsGame === undefined) {
+        return;
+    }
+    (0, endGame_1.default)(failureEndsGame.reason, null, game.gameResult, game.rules, game.turn);
+};
 /**
  * Checks `player`'s objectives against `game` as it stands. The start of each of their turns does this, and so does
  *  assigning one; call it yourself where waiting for the next turn would be too late. Without `game`, it is the game
@@ -278,7 +285,8 @@ const endFor = ({ endsGame }, player, game) => {
  *  noted, and if its condition is met it is completed, or else if its `failsWhen` is met it is failed. Completing one,
  *  in this order and once ever: its record says `complete`, with the turn; its reward is given; the
  *  `ObjectiveCompleted` rules are processed; the game is ended if it `endsGame`. Then the pass goes round again, so
- *  what that unlocked is active, and checked, at once.
+ *  what that unlocked is active, and checked, at once. Failing one processes the `ObjectiveFailed` rules, and then
+ *  ends the game, with no winner, if it has a `failureEndsGame`.
  *
  * A record whose objective nothing loaded here defines is left exactly as it is, and warned of once.
  */
@@ -331,6 +339,11 @@ const checkAll = (player, game, book) => {
             var _a;
             const status = playerObjective.status(), definition = book.definitions.get(playerObjective.objective());
             if (status === 'failed') {
+                // As for one that is complete, below: a save made from inside a rule came before the ending.
+                if (definition !== undefined && playerObjective.endingOwed()) {
+                    playerObjective.setEndingOwed(false);
+                    endForFailure(definition, game);
+                }
                 return;
             }
             if (status === 'complete') {
@@ -394,7 +407,14 @@ const checkAll = (player, game, book) => {
                 })) &&
                 playerObjective.fail(game.turn.value())) {
                 changed = true;
-                game.rules.process(ObjectiveFailed_1.default, playerObjective, definition, game);
+                playerObjective.setEndingOwed(definition.failureEndsGame !== undefined);
+                try {
+                    game.rules.process(ObjectiveFailed_1.default, playerObjective, definition, game);
+                }
+                finally {
+                    playerObjective.setEndingOwed(false);
+                    endForFailure(definition, game);
+                }
             }
         });
     } while (changed);

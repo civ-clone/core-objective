@@ -15,6 +15,7 @@ import setUp, {
   CITY_AT,
   assignAll,
   FIRST_YEAR,
+  Guard,
   STORY,
   Writing,
   warnings,
@@ -30,6 +31,7 @@ import GameResult from '@civ-clone/core-turn-based-game/GameResult';
 import ObjectiveCompleted from '../Rules/ObjectiveCompleted';
 import { ObjectiveDefinition } from '../ObjectiveDefinition';
 import { ObjectiveError } from '../checks';
+import ObjectiveFailed from '../Rules/ObjectiveFailed';
 import Player from '@civ-clone/core-player/Player';
 import PlayerObjective, { playerObjectives } from '../PlayerObjective';
 import TurnStart from '@civ-clone/core-player/Rules/TurnStart';
@@ -1106,5 +1108,51 @@ describe('an objective that ends the game', (): void => {
       'the-end': 'complete',
       later: 'complete',
     });
+  });
+});
+
+describe('an objective whose failure ends the game', (): void => {
+  const HOLD: ObjectiveDefinition = {
+    id: 'hold-until-dark',
+    condition: { type: 'turn-reached', turn: 50 },
+    failsWhen: { type: 'units-left', unit: 'Guard' },
+    failureEndsGame: { reason: 'king-fallen' },
+  };
+
+  it('should end it with no winner, once its rules have been processed', async (): Promise<void> => {
+    const { game, told, turn, unit, wei } = await setUp((game: Game): void =>
+        defineObjectives(game, HOLD)
+      ),
+      guard = unit(wei, Guard, 1, 1);
+
+    assignObjectives(wei, game, [HOLD.id]);
+    turn(wei);
+
+    expect(game.gameResult.get()).null;
+
+    game.units.unregister(guard);
+    turn(wei);
+
+    expect(told.map(({ what }) => what)).eql(['failed:hold-until-dark']);
+    expect(game.gameResult.get()).not.null;
+    expect(game.gameResult.get()!.reason()).equal('king-fallen');
+    expect(game.gameResult.get()!.winner()).null;
+  });
+
+  it('should end it even when a rule for the failure throws', async (): Promise<void> => {
+    const { game, wei } = await setUp((game: Game): void =>
+      defineObjectives(game, HOLD)
+    );
+
+    game.rules.register(
+      new ObjectiveFailed(
+        new Effect((): void => {
+          throw new Error('a slip');
+        })
+      )
+    );
+
+    expect(() => assignObjectives(wei, game, [HOLD.id])).to.throw('a slip');
+    expect(game.gameResult.get()).not.null;
   });
 });

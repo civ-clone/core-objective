@@ -35,7 +35,7 @@ export declare class PlayerObjective extends DataObject {
   /** The turn it was completed in, or `null`. */
   completedTurn(): number | null;
   /**
-   * Whether the game it ends is still to be ended: so from its completion until its rules are done, which matters
+   * Whether the game it ends is still to be ended: so from its completion, or its failure, until its rules are done, which matters
    *  only to a save made in between. The game is ended at that save's next check.
    */
   endingOwed(): boolean;

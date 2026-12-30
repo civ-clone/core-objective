@@ -67,6 +67,17 @@ const metBy = ({ game, player }) => [
         .flatMap((interaction) => interaction.players())
         .filter((other) => other !== player)),
 ];
+const optionalCount = (count) => count === undefined || isCount(count)
+    ? []
+    : ['needs `count` to be a whole number above nought, or left out'];
+const optionalName = (name, value, what) => value === undefined || isText(value)
+    ? []
+    : [`needs \`${name}\` to be ${what}'s class name, or left out`];
+const isArea = (value) => isObject(value) &&
+    [value.x, value.y].every((at) => Number.isInteger(at) && at >= 0) &&
+    isCount(value.width) &&
+    isCount(value.height) &&
+    Object.keys(value).length === 4;
 const nestedConditions = (condition, check) => {
     const { conditions } = condition;
     if (!Array.isArray(conditions) || conditions.length === 0) {
@@ -88,6 +99,10 @@ const progressOfEach = (condition, context) => (Array.isArray(condition.conditio
  * | `year-reached` | `year` | is in that year or a later one |
  * | `gold-held` | `count` | has that much gold |
  * | `units-owned` | `unit` (a class name), `count` (1 without) | has that many units of that class, or of one that extends it |
+ * | `units-left` | `count` (none without), `unit` and `civilization` (class names, both optional) | has no more than that many units left; with `civilization`, when that civilization's players have no more. With `unit`, of that class |
+ * | `units-in-area` | `area` (`{ x, y, width, height }`), `count` (1 without), `unit` (optional) | has that many units on those tiles |
+ * | `turn-reached` | `turn` | is in that turn or a later one |
+ * | `improvement-built` | `improvement` (a class name), `count` (1 without) | has that city improvement in that many cities |
  * | `all-of` | `conditions` | meets every one of them |
  * | `any-of` | `conditions` | meets one of them |
  * | `counted` | `count` | has had that much counted towards the objective, by `advanceObjective` |
@@ -200,6 +215,82 @@ exports.CONDITION_TYPES = [
             current: game.units
                 .getByPlayer(player)
                 .filter((owned) => (0, exports.isA)(owned, String(unit))).length,
+            target: isCount(count) ? count : 1,
+        }),
+    },
+    {
+        name: 'units-left',
+        // For a battle: an army beaten when few enough of it are left, or a leader lost when none is.
+        parameters: ['count', 'unit', 'civilization'],
+        check: ({ count, unit, civilization }) => [
+            ...(count === undefined || count === 0 || isCount(count)
+                ? []
+                : ['needs `count` to be a whole number, nought or more, or left out']),
+            ...optionalName('unit', unit, 'a unit'),
+            ...optionalName('civilization', civilization, 'a civilization'),
+        ],
+        evaluate: ({ count, unit, civilization }, { game, player }) => {
+            var _a;
+            return met(game.units
+                .entries()
+                .filter((left) => !left.destroyed() &&
+                (civilization === undefined
+                    ? left.player() === player
+                    : (0, exports.isA)(left.player().civilization(), String(civilization))) &&
+                (unit === undefined || (0, exports.isA)(left, String(unit)))).length <= ((_a = count) !== null && _a !== void 0 ? _a : 0));
+        },
+    },
+    {
+        name: 'units-in-area',
+        parameters: ['area', 'count', 'unit'],
+        check: ({ area, count, unit }) => [
+            ...(isArea(area)
+                ? []
+                : [
+                    'needs `area`, with `x` and `y` from nought and `width` and `height` above it, all whole numbers',
+                ]),
+            ...optionalCount(count),
+            ...optionalName('unit', unit, 'a unit'),
+        ],
+        evaluate: ({ area, count, unit }, { game, player }) => {
+            const { x, y, width, height } = area;
+            return {
+                current: game.units.getByPlayer(player).filter((owned) => {
+                    const tile = owned.tile();
+                    return (!owned.destroyed() &&
+                        tile.x() >= x &&
+                        tile.x() < x + width &&
+                        tile.y() >= y &&
+                        tile.y() < y + height &&
+                        (unit === undefined || (0, exports.isA)(owned, String(unit))));
+                }).length,
+                target: isCount(count) ? count : 1,
+            };
+        },
+    },
+    {
+        name: 'turn-reached',
+        // For a calendar whose turns are shorter than a year, which `year-reached` can't tell apart.
+        parameters: ['turn'],
+        check: ({ turn }) => isCount(turn) ? [] : ['needs `turn`, a whole number above nought'],
+        evaluate: ({ turn }, { game }) => ({
+            current: game.turn.value(),
+            target: turn,
+        }),
+    },
+    {
+        name: 'improvement-built',
+        parameters: ['improvement', 'count'],
+        check: ({ improvement, count }) => [
+            ...(isText(improvement)
+                ? []
+                : ["needs `improvement`, a city improvement's class name"]),
+            ...optionalCount(count),
+        ],
+        evaluate: ({ improvement, count }, context) => ({
+            current: citiesOf(context).filter((city) => context.game.cityImprovements
+                .getByCity(city)
+                .some((built) => (0, exports.isA)(built, String(improvement)))).length,
             target: isCount(count) ? count : 1,
         }),
     },
