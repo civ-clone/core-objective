@@ -7,6 +7,7 @@ import {
   objectiveDefinition,
   objectiveDefinitions,
   playerObjectivesOf,
+  registerConditionType,
 } from '../objectives';
 import setUp, { assignAll, STORY, warnings } from './lib/setUp';
 import Game from '@civ-clone/core-game/Game';
@@ -191,6 +192,52 @@ describe('what a client is sent', (): void => {
     turn();
     expect(objectivesIn(game, wei)[0].status).equal('complete');
     expect(parts()).eql([[], [], [{ current: 3, target: 9 }]]);
+  });
+
+  it('should say a part that can’t be read is not met, and none once the objective has failed', async (): Promise<void> => {
+    const { city, game, turn, wei } = await setUp();
+
+    registerConditionType(game, {
+      name: 'broken',
+      evaluate: () => {
+        throw new Error('broken');
+      },
+    });
+    defineObjectives(game, {
+      id: 'odd',
+      condition: {
+        type: 'all-of',
+        conditions: [
+          { type: 'broken' },
+          {
+            type: 'all-of',
+            conditions: [
+              { type: 'cities-owned', count: 1 },
+              { type: 'cities-owned', count: 2 },
+            ],
+          },
+        ],
+      },
+      failsWhen: { type: 'cities-owned', count: 2 },
+    });
+    city(wei, 1, 1, 'Ye');
+
+    const said = warnings((): void => {
+      assignAll(wei, game);
+      // One held by another is one part, with its own count.
+      expect(objectivesIn(game, wei)[0].parts).eql([
+        { current: 0, target: 1 },
+        { current: 1, target: 2 },
+      ]);
+      objectivesIn(game, wei);
+    });
+
+    expect(said).lengthOf(1);
+
+    city(wei, 3, 3, 'Xu');
+    turn();
+    expect(objectivesIn(game, wei)[0]).include({ status: 'failed' });
+    expect(objectivesIn(game, wei)[0].parts).eql([]);
   });
 
   it('should hand out copies: changing what was sent changes no definition', async (): Promise<void> => {

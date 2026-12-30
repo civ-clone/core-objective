@@ -52,9 +52,9 @@ export type ObjectiveConditionType = {
   check?(condition: ObjectiveCondition, check: ConditionCheck): string[];
   /**
    * How far along the condition is for `context.player`, read from the game as it stands. It is called at the start
-   *  of each of the player's turns while the objective is active, and as it is assigned, which may be before the
-   *  player has a world, research or a treasury: read anything missing as nought. One that throws is read as not
-   *  met, with a warning.
+   *  of each of the player's turns while the objective is active, as it is assigned, and, held by an `all-of`, each
+   *  time the player's data is made to be sent, so it should be quick. That may be before the player has a world,
+   *  research or a treasury: read anything missing as nought. One that throws is read as not met, with a warning.
    */
   evaluate(
     condition: ObjectiveCondition,

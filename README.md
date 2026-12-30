@@ -239,8 +239,8 @@ use it. The first type of a name is kept: registering a name the game already ha
 this can run again on a game made to load into, which starts with the first game's types. To take a name over on
 purpose, a built-in one included, pass `{ replace: true }` after the type, which changes that game alone. Several
 types go in as a list. With `parameters`, a condition with any other key is refused, as the
-built-in types' are. `evaluate` reads the game and changes nothing. It may be called before
-the player has a world, research or a treasury, so read anything missing as nought. One that throws is read as not met,
+built-in types' are. `evaluate` reads the game and changes nothing. Inside an `all-of` it also runs
+each time the player's data is made to be sent, so keep it quick. It may be called before the player has a world, research or a treasury, so read anything missing as nought. One that throws is read as not met,
 and warned of once. `context.evaluate(condition)` reads another condition, for a type made of others,
 `context.treasury()` is the player's gold, `context.count()` what has been counted towards the objective, and
 `context.warn(key, message)` warns once a game for each key, of something only the game could show to be wrong.
@@ -402,8 +402,8 @@ order, so a page can tick each off on a line of its own ("2/3 cities", "Hold unt
 how many are met. Any other has none.
 
 That name and those parts are read from the game as it stands. The rest is read from the records, and nothing is
-checked again. A player's data holds their own objectives and nobody else's. Who is sent a player's data in full is the host's to say: web-renderer
-sends other players as stand-ins with none of it, and sends a player a key of their own again when it changes if a UI
+checked again. A player's data holds their own objectives and nobody else's. Who is sent a player's data in full is
+the host's to say: web-renderer sends other players as stand-ins with none of it, and sends a player a key of their own again when it changes if a UI
 package names it (`playerKeys: ['objectives']`).
 
 Locked objectives are sent too, so a page can show what is to come or hide it.
