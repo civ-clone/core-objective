@@ -27,6 +27,7 @@ const KEYS = [
     'reward',
     'endsGame',
     'failsWhen',
+    'failureEndsGame',
 ];
 const isObject = (value) => typeof value === 'object' && value !== null && !Array.isArray(value);
 /** `value` as words for a problem: never throws, as `String` does for an object with no way to be a string. */
@@ -227,6 +228,20 @@ const checkDefinitions = (definitions, types = conditions_1.default, known = [])
                     : others.length === 0) {
                     problems.push(`${the}: its reward needs \`gold\`, a whole number above nought`);
                 }
+            }
+        }
+        if (definition.failureEndsGame !== undefined) {
+            const { failureEndsGame } = definition;
+            if (!isObject(failureEndsGame) ||
+                typeof failureEndsGame.reason !== 'string' ||
+                !REASON.test(failureEndsGame.reason)) {
+                problems.push(`${the}: its \`failureEndsGame\` needs a \`reason\` of lower-case words joined by hyphens`);
+            }
+            else if (Object.keys(failureEndsGame).length > 1) {
+                problems.push(`${the}: its \`failureEndsGame\` has only a \`reason\`: nobody wins by failing`);
+            }
+            if (definition.failsWhen === undefined) {
+                problems.push(`${the} has a \`failureEndsGame\` and no \`failsWhen\`, so it could never fail`);
             }
         }
         if (definition.endsGame !== undefined) {

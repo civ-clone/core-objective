@@ -35,6 +35,7 @@ const KEYS = [
   'reward',
   'endsGame',
   'failsWhen',
+  'failureEndsGame',
 ];
 
 const isObject = (value: unknown): value is Record<string, unknown> =>
@@ -358,6 +359,30 @@ export const checkDefinitions = (
             `${the}: its reward needs \`gold\`, a whole number above nought`
           );
         }
+      }
+    }
+
+    if (definition.failureEndsGame !== undefined) {
+      const { failureEndsGame } = definition;
+
+      if (
+        !isObject(failureEndsGame) ||
+        typeof failureEndsGame.reason !== 'string' ||
+        !REASON.test(failureEndsGame.reason)
+      ) {
+        problems.push(
+          `${the}: its \`failureEndsGame\` needs a \`reason\` of lower-case words joined by hyphens`
+        );
+      } else if (Object.keys(failureEndsGame).length > 1) {
+        problems.push(
+          `${the}: its \`failureEndsGame\` has only a \`reason\`: nobody wins by failing`
+        );
+      }
+
+      if (definition.failsWhen === undefined) {
+        problems.push(
+          `${the} has a \`failureEndsGame\` and no \`failsWhen\`, so it could never fail`
+        );
       }
     }
 

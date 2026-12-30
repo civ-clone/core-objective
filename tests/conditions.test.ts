@@ -23,6 +23,7 @@ import CONDITION_TYPES, {
   cityById,
   cityIdAt,
 } from '../conditions';
+import CityImprovement from '@civ-clone/core-city-improvement/CityImprovement';
 import Game from '@civ-clone/core-game/Game';
 import { ObjectiveCondition } from '../ObjectiveDefinition';
 import Player from '@civ-clone/core-player/Player';
@@ -30,7 +31,7 @@ import PlayerTreasury from '@civ-clone/core-treasury/PlayerTreasury';
 import { expect } from 'chai';
 
 describe('the condition types', (): void => {
-  it('should be the eleven every game has', (): void => {
+  it('should be the fifteen every game has', (): void => {
     expect(CONDITION_TYPES.map(({ name }) => name)).eql([
       'cities-owned',
       'city-held',
@@ -40,10 +41,103 @@ describe('the condition types', (): void => {
       'year-reached',
       'gold-held',
       'units-owned',
+      'units-left',
+      'units-in-area',
+      'turn-reached',
+      'improvement-built',
       'all-of',
       'any-of',
       'counted',
     ]);
+  });
+
+  it('should be met by few enough units left, a player’s own or a civilization’s, for `units-left`', async (): Promise<void> => {
+    const { game, shu, unit, wei } = await setUp(),
+      read = (parameters: object, player: Player): number =>
+        evaluateCondition({ type: 'units-left', ...parameters }, player, game)
+          .current;
+
+    // Nobody has any: none left.
+    expect(read({}, wei)).equal(1);
+
+    unit(wei, Spearman, 1, 1);
+
+    const guard = unit(wei, Guard, 1, 1),
+      junk = unit(wei, Junk, 2, 2);
+
+    expect(read({}, wei)).equal(0);
+    expect(read({}, shu)).equal(1);
+    expect(read({ count: 2 }, wei)).equal(0);
+    expect(read({ count: 3 }, wei)).equal(1);
+    expect(read({ count: 3, civilization: 'Wei' }, shu)).equal(1);
+    expect(read({ count: 2, civilization: 'Wei' }, shu)).equal(0);
+    // A class and those that extend it.
+    expect(read({ count: 1, unit: 'Spearman' }, wei)).equal(0);
+    expect(read({ unit: 'Junk' }, wei)).equal(0);
+
+    game.units.unregister(junk);
+    game.units.unregister(guard);
+
+    expect(read({ unit: 'Junk' }, wei)).equal(1);
+    expect(read({ count: 1, civilization: 'Wei' }, shu)).equal(1);
+  });
+
+  it('should warn, once, of a `units-left` that names a civilization nobody is', async (): Promise<void> => {
+    const { game, wei } = await setUp(),
+      condition = { type: 'units-left', civilization: 'Yan' };
+
+    expect(
+      warnings((): void => {
+        evaluateCondition(condition, wei, game);
+        evaluateCondition(condition, wei, game);
+      })
+    ).length(1);
+  });
+
+  it('should count the player’s units inside the area, edges included, for `units-in-area`', async (): Promise<void> => {
+    const { game, shu, unit, wei } = await setUp(),
+      area = { x: 2, y: 3, width: 2, height: 2 },
+      read = (parameters: object = {}, player: Player = wei) =>
+        evaluateCondition(
+          { type: 'units-in-area', area, ...parameters },
+          player,
+          game
+        );
+
+    unit(wei, Spearman, 2, 3);
+    unit(wei, Junk, 3, 4);
+    unit(wei, Spearman, 4, 4);
+    unit(wei, Spearman, 2, 5);
+    unit(wei, Spearman, 1, 3);
+    unit(shu, Spearman, 2, 4);
+
+    expect(read()).eql({ current: 2, target: 1 });
+    expect(read({ count: 3 })).eql({ current: 2, target: 3 });
+    expect(read({ unit: 'Spearman' }).current).equal(1);
+    expect(read({}, shu).current).equal(1);
+  });
+
+  it('should read the turn for `turn-reached`, and cities with an improvement for `improvement-built`', async (): Promise<void> => {
+    const { city, game, turn, wei } = await setUp(),
+      before = game.turn.value(),
+      reached = { type: 'turn-reached', turn: before + 2 };
+
+    expect(evaluateCondition(reached, wei, game).current).equal(before);
+    turn();
+    turn();
+    expect(evaluateCondition(reached, wei, game)).eql({
+      current: before + 2,
+      target: before + 2,
+    });
+
+    class Keep extends CityImprovement {}
+
+    const built = { type: 'improvement-built', improvement: 'Keep' },
+      ye = city(wei, 1, 1, 'Ye');
+
+    expect(evaluateCondition(built, wei, game)).eql({ current: 0, target: 1 });
+    game.cityImprovements.register(new Keep(ye, game.rules));
+    expect(evaluateCondition(built, wei, game).current).equal(1);
   });
 
   it('should count a player’s cities, without those destroyed, for `cities-owned`', async (): Promise<void> => {
@@ -370,13 +464,19 @@ describe('the condition types', (): void => {
               advance: 'Writing',
               unit: 'Junk',
               year: 5000,
+              turn: 5000,
+              area: { x: 0, y: 0, width: 8, height: 8 },
+              improvement: 'Keep',
               conditions: [{ type: 'gold-held', count: 1 }],
             },
             nobody,
             game
           );
 
-          expect(current, name).equal(name === 'year-reached' ? 200 : 0);
+          expect(current, name).equal(
+            // They have no units, which is what `units-left` asks for.
+            ({ 'year-reached': 200, 'units-left': 1 } as any)[name] ?? 0
+          );
           expect(target, name).above(0);
         });
       })

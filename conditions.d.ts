@@ -89,6 +89,13 @@ export declare const cityIdAt: (
     y: number;
   }
 ) => string | null;
+/** A rectangle of the map: its north-west tile, and how many tiles it goes east and south. It doesn't go round an edge. */
+export type Area = {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+};
 /**
  * The condition types every game has.
  *
@@ -102,6 +109,10 @@ export declare const cityIdAt: (
  * | `year-reached` | `year` | is in that year or a later one |
  * | `gold-held` | `count` | has that much gold |
  * | `units-owned` | `unit` (a class name), `count` (1 without) | has that many units of that class, or of one that extends it |
+ * | `units-left` | `count` (none without), `unit` and `civilization` (class names, both optional) | has no more than that many units left; with `civilization`, when that civilization's players have no more. With `unit`, of that class. Met from the start by a player who has none yet |
+ * | `units-in-area` | `area` (`{ x, y, width, height }`), `count` (1 without), `unit` (optional) | has that many units on those tiles |
+ * | `turn-reached` | `turn` | is in that turn or a later one |
+ * | `improvement-built` | `improvement` (a class name), `count` (1 without) | has that city improvement in that many cities |
  * | `all-of` | `conditions` | meets every one of them |
  * | `any-of` | `conditions` | meets one of them |
  * | `counted` | `count` | has had that much counted towards the objective, by `advanceObjective` |

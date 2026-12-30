@@ -64,12 +64,12 @@ describe('checkDefinitions', (): void => {
     expect(
       problemsWith({ id: 'a', condition: { type: 'wonders-built', count: 1 } })
     ).eql([
-      "the objective 'a': its condition is of the type 'wonders-built', which nothing loaded here has registered (there are: advance-known, all-of, any-of, cities-owned, city-held, counted, gold-held, players-met, tiles-seen, units-owned, year-reached)",
+      "the objective 'a': its condition is of the type 'wonders-built', which nothing loaded here has registered (there are: advance-known, all-of, any-of, cities-owned, city-held, counted, gold-held, improvement-built, players-met, tiles-seen, turn-reached, units-in-area, units-left, units-owned, year-reached)",
     ]);
     expect(
       problemsWith({ id: 'a', condition: good, failsWhen: { type: 'never' } })
     ).eql([
-      "the objective 'a': its `failsWhen` is of the type 'never', which nothing loaded here has registered (there are: advance-known, all-of, any-of, cities-owned, city-held, counted, gold-held, players-met, tiles-seen, units-owned, year-reached)",
+      "the objective 'a': its `failsWhen` is of the type 'never', which nothing loaded here has registered (there are: advance-known, all-of, any-of, cities-owned, city-held, counted, gold-held, improvement-built, players-met, tiles-seen, turn-reached, units-in-area, units-left, units-owned, year-reached)",
     ]);
   });
 
@@ -228,7 +228,7 @@ describe('checkDefinitions', (): void => {
       })
     ).eql([
       "the objective 'a': its condition: condition 2 of its `conditions` (gold-held) needs `count`, a whole number above nought",
-      "the objective 'a': its condition: condition 3 of its `conditions`: condition 1 of its `conditions` is of the type 'no-such', which nothing loaded here has registered (there are: advance-known, all-of, any-of, cities-owned, city-held, counted, gold-held, players-met, tiles-seen, units-owned, year-reached)",
+      "the objective 'a': its condition: condition 3 of its `conditions`: condition 1 of its `conditions` is of the type 'no-such', which nothing loaded here has registered (there are: advance-known, all-of, any-of, cities-owned, city-held, counted, gold-held, improvement-built, players-met, tiles-seen, turn-reached, units-in-area, units-left, units-owned, year-reached)",
       "the objective 'a': its condition: condition 3 of its `conditions`: condition 2 of its `conditions` is not a condition: an object with a `type`, the name of a condition type",
     ]);
   });
@@ -316,6 +316,66 @@ describe('checkDefinitions', (): void => {
     ]);
   });
 
+  it('should say what is wrong with an ending for a failure', (): void => {
+    const failsWhen = { type: 'units-left' },
+      condition = { type: 'turn-reached', turn: 5 };
+
+    expect(
+      problemsWith({
+        id: 'a',
+        condition,
+        failsWhen,
+        failureEndsGame: { reason: 'king-fallen' },
+      })
+    ).eql([]);
+    expect(
+      problemsWith({
+        id: 'a',
+        condition,
+        failsWhen,
+        failureEndsGame: { reason: 'King Fallen' },
+      })
+    ).eql([
+      "the objective 'a': its `failureEndsGame` needs a `reason` of lower-case words joined by hyphens",
+    ]);
+    expect(
+      problemsWith({
+        id: 'a',
+        condition,
+        failureEndsGame: { reason: 'king-fallen', winner: true },
+      })
+    ).eql([
+      "the objective 'a': its `failureEndsGame` has only a `reason`: nobody wins by failing",
+      "the objective 'a' has a `failureEndsGame` and no `failsWhen`, so it could never fail",
+    ]);
+  });
+
+  it('should refuse parameters of the battle conditions that can’t be read', (): void => {
+    const count = (condition: object): number =>
+      problemsWith({ id: 'a', condition }).length;
+
+    expect(count({ type: 'units-left', count: 0, unit: 'Junk' })).equal(0);
+    expect(count({ type: 'units-left', count: -1 })).equal(1);
+    expect(count({ type: 'units-left', unit: '' })).equal(1);
+    expect(count({ type: 'units-left', civilization: 3 })).equal(1);
+    expect(
+      count({
+        type: 'units-in-area',
+        area: { x: 0, y: 0, width: 1, height: 1 },
+      })
+    ).equal(0);
+    expect(count({ type: 'units-in-area' })).equal(1);
+    expect(
+      count({
+        type: 'units-in-area',
+        area: { x: 0, y: 0, width: 0, height: 1 },
+      })
+    ).equal(1);
+    expect(count({ type: 'turn-reached', turn: 1.5 })).equal(1);
+    expect(count({ type: 'improvement-built', improvement: 'Keep' })).equal(0);
+    expect(count({ type: 'improvement-built' })).equal(1);
+  });
+
   it('should say what is wrong with an ending', (): void => {
     const said = (endsGame: unknown): string[] =>
       problemsWith({ id: 'a', condition: good, endsGame });
@@ -343,7 +403,7 @@ describe('checkDefinitions', (): void => {
         title: 'Take Ye',
       })
     ).eql([
-      "the objective 'a' has `require`, `title`, which an objective doesn't have (it has: `id`, `group`, `condition`, `requires`, `reward`, `endsGame`, `failsWhen`)",
+      "the objective 'a' has `require`, `title`, which an objective doesn't have (it has: `id`, `group`, `condition`, `requires`, `reward`, `endsGame`, `failsWhen`, `failureEndsGame`)",
     ]);
   });
 

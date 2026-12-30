@@ -117,7 +117,8 @@ export declare const evaluateCondition: (
  *  noted, and if its condition is met it is completed, or else if its `failsWhen` is met it is failed. Completing one,
  *  in this order and once ever: its record says `complete`, with the turn; its reward is given; the
  *  `ObjectiveCompleted` rules are processed; the game is ended if it `endsGame`. Then the pass goes round again, so
- *  what that unlocked is active, and checked, at once.
+ *  what that unlocked is active, and checked, at once. Failing one processes the `ObjectiveFailed` rules, and then
+ *  ends the game, with no winner, if it has a `failureEndsGame`.
  *
  * A record whose objective nothing loaded here defines is left exactly as it is, and warned of once.
  */

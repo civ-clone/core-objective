@@ -184,6 +184,7 @@ export const TUTORIAL: ObjectiveDefinition[] = [
 | `reward` | What completing it gives, once: `{ gold }`, a whole number above nought. Gold is the only reward so far |
 | `endsGame` | `{ reason }`: completing it ends the game for everyone, as core-turn-based-game's `endGame` does, for that reason (`GameResult#reason`, lower-case words joined by hyphens), which a host words as it does any other reason. The player who completed it is the winner, unless `winner: false`, when nobody is. A game that has already ended stays as it ended |
 | `failsWhen` | A condition that fails it while it is active. If this and `condition` are met at the same check, it is complete |
+| `failureEndsGame` | `{ reason }`: failing it ends the game, which nobody wins. It needs a `failsWhen` |
 
 Anything else on a definition is refused, so a slip (`require`) isn't passed over. `defineObjectives` keeps a copy,
 so changing a definition afterwards changes nothing.
@@ -200,9 +201,18 @@ so changing a definition afterwards changes nothing.
 | `year-reached` | `year` | is in that year, or a later one |
 | `gold-held` | `count` | has that much gold |
 | `units-owned` | `unit`, `count` (1 without) | has that many units of that class, or of a class that extends it |
+| `units-left` | `count` (none without), `unit`, `civilization` (both optional) | has no more than that many units left, or with `civilization`, when that civilization has no more: a leader lost, an army beaten. With `unit`, of that class |
+| `units-in-area` | `area` (`{ x, y, width, height }`), `count` (1 without), `unit` (optional) | has that many units on those tiles |
+| `turn-reached` | `turn` | is in that turn or a later one, for a calendar whose turns are shorter than a year |
+| `improvement-built` | `improvement`, `count` (1 without) | has that city improvement in that many cities |
 | `all-of` | `conditions` | meets every one of them. Its progress is how many are met |
 | `any-of` | `conditions` | meets one of them |
 | `counted` | `count` | has had that much counted towards the objective by `advanceObjective`: see below |
+
+`units-left` is met by a player who never had any, so assign an objective that uses it once the units are on the map.
+And where losing a unit can put its player out of the game, as it does in Civilization for one with no cities and no
+Settlers, they are out before their own `units-left` is read, as a defeated player's objectives aren't checked. A
+battle with no cities switches that rule off.
 
 An advance, a unit and a civilization are named by class name: the class's own (`Writing`), or the name a save has for
 it where that differs. Nothing checks that the name is in the game, as that depends on what else is loaded: a name
