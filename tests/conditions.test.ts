@@ -82,6 +82,18 @@ describe('the condition types', (): void => {
     expect(read({ count: 1, civilization: 'Wei' }, shu)).equal(1);
   });
 
+  it('should warn, once, of a `units-left` that names a civilization nobody is', async (): Promise<void> => {
+    const { game, wei } = await setUp(),
+      condition = { type: 'units-left', civilization: 'Yan' };
+
+    expect(
+      warnings((): void => {
+        evaluateCondition(condition, wei, game);
+        evaluateCondition(condition, wei, game);
+      })
+    ).length(1);
+  });
+
   it('should count the player’s units inside the area, edges included, for `units-in-area`', async (): Promise<void> => {
     const { game, shu, unit, wei } = await setUp(),
       area = { x: 2, y: 3, width: 2, height: 2 },

@@ -67,6 +67,15 @@ const metBy = ({ game, player }) => [
         .flatMap((interaction) => interaction.players())
         .filter((other) => other !== player)),
 ];
+// Whether `player` is of the civilization called `name`: not, while they have none (asking throws).
+const isOfCivilization = (player, name) => {
+    try {
+        return (0, exports.isA)(player.civilization(), name);
+    }
+    catch (_a) {
+        return false;
+    }
+};
 const optionalCount = (count) => count === undefined || isCount(count)
     ? []
     : ['needs `count` to be a whole number above nought, or left out'];
@@ -99,7 +108,7 @@ const progressOfEach = (condition, context) => (Array.isArray(condition.conditio
  * | `year-reached` | `year` | is in that year or a later one |
  * | `gold-held` | `count` | has that much gold |
  * | `units-owned` | `unit` (a class name), `count` (1 without) | has that many units of that class, or of one that extends it |
- * | `units-left` | `count` (none without), `unit` and `civilization` (class names, both optional) | has no more than that many units left; with `civilization`, when that civilization's players have no more. With `unit`, of that class |
+ * | `units-left` | `count` (none without), `unit` and `civilization` (class names, both optional) | has no more than that many units left; with `civilization`, when that civilization's players have no more. With `unit`, of that class. Met from the start by a player who has none yet |
  * | `units-in-area` | `area` (`{ x, y, width, height }`), `count` (1 without), `unit` (optional) | has that many units on those tiles |
  * | `turn-reached` | `turn` | is in that turn or a later one |
  * | `improvement-built` | `improvement` (a class name), `count` (1 without) | has that city improvement in that many cities |
@@ -229,14 +238,21 @@ exports.CONDITION_TYPES = [
             ...optionalName('unit', unit, 'a unit'),
             ...optionalName('civilization', civilization, 'a civilization'),
         ],
-        evaluate: ({ count, unit, civilization }, { game, player }) => {
+        evaluate: ({ count, unit, civilization }, { game, player, warn }) => {
             var _a;
+            // Read as nobody left, it would be met at once: a slip, or a civilization already defeated.
+            if (civilization !== undefined &&
+                !game.players
+                    .entries()
+                    .some((other) => isOfCivilization(other, String(civilization)))) {
+                warn(`civilization:${String(civilization)}`, `nobody in this game is '${String(civilization)}', so a \`units-left\` condition that names it is met.`);
+            }
             return met(game.units
                 .entries()
                 .filter((left) => !left.destroyed() &&
                 (civilization === undefined
                     ? left.player() === player
-                    : (0, exports.isA)(left.player().civilization(), String(civilization))) &&
+                    : isOfCivilization(left.player(), String(civilization))) &&
                 (unit === undefined || (0, exports.isA)(left, String(unit)))).length <= ((_a = count) !== null && _a !== void 0 ? _a : 0));
         },
     },

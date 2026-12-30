@@ -209,6 +209,11 @@ so changing a definition afterwards changes nothing.
 | `any-of` | `conditions` | meets one of them |
 | `counted` | `count` | has had that much counted towards the objective by `advanceObjective`: see below |
 
+`units-left` is met by a player who never had any, so assign an objective that uses it once the units are on the map.
+And where losing a unit can put its player out of the game, as it does in Civilization for one with no cities and no
+Settlers, they are out before their own `units-left` is read, as a defeated player's objectives aren't checked. A
+battle with no cities switches that rule off.
+
 An advance, a unit and a civilization are named by class name: the class's own (`Writing`), or the name a save has for
 it where that differs. Nothing checks that the name is in the game, as that depends on what else is loaded: a name
 nothing has is never met.

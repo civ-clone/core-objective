@@ -109,7 +109,7 @@ export type Area = {
  * | `year-reached` | `year` | is in that year or a later one |
  * | `gold-held` | `count` | has that much gold |
  * | `units-owned` | `unit` (a class name), `count` (1 without) | has that many units of that class, or of one that extends it |
- * | `units-left` | `count` (none without), `unit` and `civilization` (class names, both optional) | has no more than that many units left; with `civilization`, when that civilization's players have no more. With `unit`, of that class |
+ * | `units-left` | `count` (none without), `unit` and `civilization` (class names, both optional) | has no more than that many units left; with `civilization`, when that civilization's players have no more. With `unit`, of that class. Met from the start by a player who has none yet |
  * | `units-in-area` | `area` (`{ x, y, width, height }`), `count` (1 without), `unit` (optional) | has that many units on those tiles |
  * | `turn-reached` | `turn` | is in that turn or a later one |
  * | `improvement-built` | `improvement` (a class name), `count` (1 without) | has that city improvement in that many cities |

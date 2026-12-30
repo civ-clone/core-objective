@@ -156,6 +156,15 @@ const metBy = ({ game, player }: ConditionContext): Player[] => [
   ),
 ];
 
+// Whether `player` is of the civilization called `name`: not, while they have none (asking throws).
+const isOfCivilization = (player: Player, name: string): boolean => {
+  try {
+    return isA(player.civilization(), name);
+  } catch {
+    return false;
+  }
+};
+
 const optionalCount = (count: unknown): string[] =>
   count === undefined || isCount(count)
     ? []
@@ -214,7 +223,7 @@ const progressOfEach = (
  * | `year-reached` | `year` | is in that year or a later one |
  * | `gold-held` | `count` | has that much gold |
  * | `units-owned` | `unit` (a class name), `count` (1 without) | has that many units of that class, or of one that extends it |
- * | `units-left` | `count` (none without), `unit` and `civilization` (class names, both optional) | has no more than that many units left; with `civilization`, when that civilization's players have no more. With `unit`, of that class |
+ * | `units-left` | `count` (none without), `unit` and `civilization` (class names, both optional) | has no more than that many units left; with `civilization`, when that civilization's players have no more. With `unit`, of that class. Met from the start by a player who has none yet |
  * | `units-in-area` | `area` (`{ x, y, width, height }`), `count` (1 without), `unit` (optional) | has that many units on those tiles |
  * | `turn-reached` | `turn` | is in that turn or a later one |
  * | `improvement-built` | `improvement` (a class name), `count` (1 without) | has that city improvement in that many cities |
@@ -367,8 +376,25 @@ export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
       ...optionalName('unit', unit, 'a unit'),
       ...optionalName('civilization', civilization, 'a civilization'),
     ],
-    evaluate: ({ count, unit, civilization }, { game, player }) =>
-      met(
+    evaluate: ({ count, unit, civilization }, { game, player, warn }) => {
+      // Read as nobody left, it would be met at once: a slip, or a civilization already defeated.
+      if (
+        civilization !== undefined &&
+        !game.players
+          .entries()
+          .some((other): boolean =>
+            isOfCivilization(other, String(civilization))
+          )
+      ) {
+        warn(
+          `civilization:${String(civilization)}`,
+          `nobody in this game is '${String(
+            civilization
+          )}', so a \`units-left\` condition that names it is met.`
+        );
+      }
+
+      return met(
         game.units
           .entries()
           .filter(
@@ -376,10 +402,11 @@ export const CONDITION_TYPES: readonly ObjectiveConditionType[] = [
               !left.destroyed() &&
               (civilization === undefined
                 ? left.player() === player
-                : isA(left.player().civilization(), String(civilization))) &&
+                : isOfCivilization(left.player(), String(civilization))) &&
               (unit === undefined || isA(left, String(unit)))
           ).length <= ((count as number | undefined) ?? 0)
-      ),
+      );
+    },
   },
   {
     name: 'units-in-area',
